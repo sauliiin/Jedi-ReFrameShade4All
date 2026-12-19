@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.40
+
+### Changed
+- **FSR 4.1.2 Exact** replaces **FSR 4.1.1** (Valve) in OptiScaler's menu (Insert): [Cyboman's](https://github.com/zgauthier2000/fsr4-shader-performance-overrides) faster shaders for AMD's full FSR 4.1.2 INT8 network, with AMD's picture byte for byte. On the Steam Deck it is the RDNA2 model, the same picture as FSR 4.1.1 up to rounding, and faster than AMD's file. It comes from the same Cyboman archive as **FSR 4.1.2 Lite Lossy**, so there is no extra download. Patch All takes the old `FSR 4.1.1` folder out of patched games. Single-player games only.
+- A Cyboman copy from an older version, which has only Lite Lossy, is downloaded again on the next online Patch All to add Exact. Offline, Lite Lossy is still installed from it.
+- **MAKO** runs MAKO FG in its lighter **Performance** mode (`mako_fg_mode = "performance"`). Before, the profile only set `performance_mode`, which MAKO reads for the Lossless Scaling model, so MAKO FG stayed on **Balanced**. Games already turned on get it the next time the plugin loads.
+- OptiScaler 10 injector from `ccf3b8c` to `b5b4ec1` (nightly 2026-12-18), with the custom driver upscaler patch ported to it. It fixes the spreading glitch of FSR 4 INT8 when the game sends infinite colors, a 10 MB memory leak on each switch to FSR 4, and several Vulkan FSR 4 / FSR-FG issues. Games get it on their next **Patch All**.
+- OptiPatcher from the April rolling build to OptiScaler's rolling build of 2026-12-14 (v0.42 and newer game patches).
+
 ## 1.1.39
 
 ### Changed

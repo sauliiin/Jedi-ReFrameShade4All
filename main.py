@@ -61,19 +61,19 @@ OPTISCALER_V10_ASSET = {
     "version": "10.0.0-master.2128299c",
 }
 
-# OptiScaler 10 built from optiscaler/OptiScaler master ccf3b8c (nightly 2026-11-15): loads upscalers from custom/<name>/dlss even on
+# OptiScaler 10 built from optiscaler/OptiScaler master b5b4ec1 (nightly 2026-12-18): loads upscalers from custom/<name>/dlss even on
 # GPUs it doesn't consider DLSS capable, which is how HelixSR 3.x's HLX DLSS (an NGX runtime) runs on AMD. Our patch
-# (attached to its release) also takes driver DLLs in custom/<name>/ffx, which is how Valve's 4.1.1 sits next to 4.1.2.
+# (attached to its release) also takes driver DLLs in custom/<name>/ffx.
 OPTISCALER_HLX_ASSET = {
-    "name": "OptiScaler_10.0.0-ccf3b8c-jedi1.dll",
-    "sha256": "be18bc10e87dc9e85859d0a5762a3f4c4ce8ceece31341b9f124915ac238829f",
-    "version": "10.0.0-ccf3b8c-jedi1",
+    "name": "OptiScaler_10.0.0-b5b4ec1-jedi1.dll",
+    "sha256": "bdcb6994c764e1fb64fb9fc2ff3f3538086685960caef8b2c773a3e004a2eb7a",
+    "version": "10.0.0-b5b4ec1-jedi1",
 }
 
-OPTIPATCHER_ASSET = {
+OPTIPATCHER_ASSET = {   # optiscaler/OptiPatcher rolling of 2026-12-14 (4acc9a6), mirrored in this repo's releases
     "name": "OptiPatcher_rolling.asi",
-    "sha256": "88b9e1be3559737cd205fdf5f2c8550cf1923fb1def4c603e5bf03c3e84131b1",
-    "version": "rolling",
+    "sha256": "c8fc02b5d0a43cb1c7701d207127b8d303d802b8a3e0c0b4e8e12158233dbd90",
+    "version": "rolling-2026-12-14",
 }
 
 FSR4_UPSCALER_FILENAME = "amd_fidelityfx_upscaler_dx12.dll"
@@ -174,36 +174,38 @@ FSR4_VARIANTS = {
 HELIXSR_VARIANT = "helixsr"
 # Every upscaler in one game, picked in OptiScaler's menu. The game gets the Lite runtime (FSR 4, from the Lite
 # folder of the bundle) with the OptiScaler 10 build that loads custom upscalers (OPTISCALER_HLX_ASSET), and in
-# custom/<name>/: Cyboman's faster Lite builds, Valve's 4.1.1 driver DLL, 4.0.2c's upscaler and, when HelixSR 3.x
+# custom/<name>/: Cyboman's faster 4.1.2 Exact and Lite Lossy builds, 4.0.2c's upscaler and, when HelixSR 3.x
 # is installed, HLX FSR 4 (ffx) and HLX DLSS (dlss).
 COMBINED_VARIANT = "deck-all"
 FSR4_VARIANTS[COMBINED_VARIANT] = {
     **FSR4_VARIANTS["lite-412-i8"],
-    "label": "4.1.2 Lite + Cyboman + 4.1.1 + 4.0.2c + HLX",
+    "label": "4.1.2 Lite + Cyboman + 4.0.2c + HLX",
     "combined": True,
 }
 CUSTOM_402C_NAME = "FSR 4.0.2c"
-CUSTOM_411_NAME = "FSR 4.1.1"
-CUSTOM_411_DLL = "amdxcffx64_valve.dll"   # OptiScaler keeps the AMD vendor id for DLLs named amdxcffx64*
+CUSTOM_411_NAME = "FSR 4.1.1"   # Valve's 4.1.1 driver DLL, offered up to 1.1.39: Cyboman's 4.1.2 Exact replaces it
 CUSTOM_UPSCALER_MARKER = "jedi-custom.json"
 CUSTOM_FFX_DLL = "amd_fidelityfx_upscaler_dx12.dll"
 CUSTOM_FFX_VK_DLL = "amd_fidelityfx_upscaler_vk.dll"
 
-# Cyboman (https://github.com/zgauthier2000/fsr4-shader-performance-overrides, GPL-2.0): AMD's FSR 4.1.2 Lite with
-# faster shaders. "lossy" runs the network every other frame with retrained weights (close to Lite's picture, not
-# the same). Its "exact" build was dropped: on the Steam Deck it matches AMD's Lite, only a few percent faster. Downloaded on the device from its newest dll-* release
-# when a game is patched, checked against GitHub's SHA-256, and kept for the next patches.
+# Cyboman (https://github.com/zgauthier2000/fsr4-shader-performance-overrides, GPL-2.0): AMD's FSR 4.1.2 with faster
+# shaders. "exact" is the full INT8 network with AMD's picture (in the Steam Deck / RX 6000 archives the RDNA2 model,
+# FSR 4.1.1's picture up to rounding): it replaces Valve's 4.1.1 driver DLL. "4.1.2l-lossy" is the Lite network run
+# every other frame with retrained weights (close to Lite's picture, not the same). Its "4.1.2l-exact" isn't offered:
+# on the Steam Deck it matches AMD's Lite, only a few percent faster. Downloaded on the device from its newest dll-*
+# release when a game is patched, checked against GitHub's SHA-256, and kept for the next patches.
 CYBOMAN_RELEASES_API = "https://api.github.com/repos/zgauthier2000/fsr4-shader-performance-overrides/releases?per_page=30"
 CYBOMAN_DIRNAME = "fgmod-cyboman"
 CYBOMAN_STATE_FILENAME = "cyboman.json"
 CYBOMAN_CHECK_SECONDS = 900
 CYBOMAN_TAG_RE = re.compile(r"^dll-\d{4}-\d{2}-\d{2}[\w.-]*$")
 CYBOMAN_BUILDS = (   # (name in OptiScaler's menu, folder in the archive)
+    ("FSR 4.1.2 Exact", "exact"),
     ("FSR 4.1.2 Lite Lossy", "4.1.2l-lossy"),
 )
 CYBOMAN_NAMES = tuple(name for name, _ in CYBOMAN_BUILDS)
 # Made by older versions: Patch All takes them out of the game.
-RETIRED_CUSTOM_UPSCALER_NAMES = ("FSR 4.1.2 Lite Exact",)
+RETIRED_CUSTOM_UPSCALER_NAMES = ("FSR 4.1.2 Lite Exact", CUSTOM_411_NAME)
 
 # HelixSR 3.2+: HLX FSR 4, AMD's FSR 4.1.2 Lite network on HelixSR's own shaders, ships built in HelixSR's zip.
 # AMD's FSR SDK 2.4.0 upscaler (.amd.dll) goes next to it: HLX FSR 4 falls back to it when it can't start.
@@ -214,7 +216,7 @@ HELIXSR_HLX_FSR4_VK_DLL = Path("helixsr-scaler") / "OptiScaler" / "custom" / CUS
 HELIXSR_HLX_FSR4_MAGIC = b"HLXFSR4D"   # the trailer HelixSR appends once HLX FSR 4's shaders are in the DLL
 
 CUSTOM_UPSCALER_NAMES = (
-    *CYBOMAN_NAMES, CUSTOM_411_NAME, CUSTOM_402C_NAME, CUSTOM_HLX_FSR4_NAME, *RETIRED_CUSTOM_UPSCALER_NAMES,
+    *CYBOMAN_NAMES, CUSTOM_402C_NAME, CUSTOM_HLX_FSR4_NAME, *RETIRED_CUSTOM_UPSCALER_NAMES,
 )
 # amdxc64.dll: only games patched before the old 4.1.1 Valve runtime was trimmed have it, and removing them still clears it.
 VARIANT_EXTRA_FILENAMES = sorted(
@@ -3864,9 +3866,9 @@ class _HelixSRMixin:
 
     def _apply_combined_upscalers(self, directory: Path, fgmod_path: Path, injector: Path) -> str:
         """COMBINED_VARIANT: OptiScaler 10 (+ driver DLLs as custom upscalers) lists custom/<name>/ffx and
-        custom/<name>/dlss next to its own FSR 4 (the Lite runtime the patch put in): Cyboman's Lite Lossy,
-        Valve's 4.1.1 driver DLL as "FSR 4.1.1", 4.0.2c's upscaler as "FSR 4.0.2c" and, when HelixSR 3.x is installed,
-        HLX FSR 4 and HLX DLSS. FSR 4 stays the selected upscaler."""
+        custom/<name>/dlss next to its own FSR 4 (the Lite runtime the patch put in): Cyboman's 4.1.2 Exact and
+        Lite Lossy, 4.0.2c's upscaler as "FSR 4.0.2c" and, when HelixSR 3.x is installed, HLX FSR 4 and HLX DLSS.
+        FSR 4 stays the selected upscaler."""
         self._copy_hlx_injector(injector)
         names = ["FSR 4 (4.1.2 Lite)"]
         notes = []
@@ -3883,15 +3885,9 @@ class _HelixSRMixin:
                 names.append(name)
 
         self._install_custom_upscaler(
-            directory,
-            CUSTOM_411_NAME,
-            self._fsr4_variant_extra_file_path(fgmod_path, "rdna2-valve-411-pre10", FSR4_DRIVER_OVERRIDE_FILENAME),
-            CUSTOM_411_DLL,
-        )
-        self._install_custom_upscaler(
             directory, CUSTOM_402C_NAME, self._fsr4_variant_path(fgmod_path, "rdna23-int8"), FSR4_UPSCALER_FILENAME
         )
-        names += [CUSTOM_411_NAME, CUSTOM_402C_NAME]
+        names.append(CUSTOM_402C_NAME)
 
         hlx_fsr4 = self._helixsr_hlx_fsr4_files()
         if hlx_fsr4 and self._install_custom_files(
@@ -3947,10 +3943,13 @@ class _HelixSRMixin:
                 return "rx7000"
         return "igpu-rdna3"
 
-    def _cyboman_installed(self) -> dict | None:
+    def _cyboman_installed(self, complete: bool = True) -> dict | None:
+        """The copy in ~/fgmod-cyboman. complete=False also takes one that lacks a build (kept from a version that
+        didn't extract it): enough for the builds it has when no download is possible."""
         state = self._read_json_file(self._cyboman_root() / CYBOMAN_STATE_FILENAME)
         directory = self._cyboman_root() / str(state.get("tag") or "-")
-        if not state or not all((directory / build / CUSTOM_FFX_DLL).exists() for _, build in CYBOMAN_BUILDS):
+        have = [(directory / build / CUSTOM_FFX_DLL).exists() for _, build in CYBOMAN_BUILDS]
+        if not state or not (all(have) if complete else any(have)):
             return None
         return {**state, "dir": str(directory)}
 
@@ -4034,7 +4033,10 @@ class _HelixSRMixin:
             decky.logger.warning(f"[Cyboman] update check failed: {exc}")
             if installed:
                 return installed, f"Cyboman update check failed, kept {installed['tag']}."
-            return None, "Cyboman's Lite builds couldn't be downloaded; patch again online to add them."
+            partial = self._cyboman_installed(complete=False)
+            if partial and partial.get("archive") == archive:
+                return partial, f"Cyboman couldn't be downloaded, kept {partial['tag']}; patch again online to add every build."
+            return None, "Cyboman's builds couldn't be downloaded; patch again online to add them."
 
     def _helixsr_apply_hlx(self, directory: Path, dll: Path, ini: Path, injector: Path, select: bool = True) -> str:
         """3.0+: HLX DLSS as OptiScaler's custom DLSS upscaler. custom/HLX DLSS/dlss/ holds helixsr.dll and

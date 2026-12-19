@@ -42,7 +42,8 @@ PROFILE_DEFAULTS: Dict[str, Any] = {
     "target_fps": 60,
     "flow_scale": 0.8,
     # The lighter model is the cheaper choice on handhelds; it stays a
-    # per-profile toggle for games where quality matters more.
+    # per-profile toggle for games where quality matters more. MAKO reads it
+    # for the LSFG model only; for MAKO FG it is written as mako_fg_mode.
     "performance_mode": True,
     "preserve_swapchain_image_count": False,
 }
@@ -139,6 +140,10 @@ class ConfigurationManager:
             lines.extend([
                 f"flow_scale = {config['flow_scale']}",
                 f"performance_mode = {_toml_value(config['performance_mode'])}",
+                # MAKO FG's lighter mode: a full motion solve every third real
+                # frame pair instead of every second (balanced, its default).
+                "mako_fg_mode = "
+                + _toml_value("performance" if config["performance_mode"] else "balanced"),
                 "swapchain_image_count_compatibility = "
                 + _toml_value(config["preserve_swapchain_image_count"]),
             ])
