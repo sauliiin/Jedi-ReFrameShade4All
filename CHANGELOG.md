@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.41
+
+### Added
+- The game list shows each game's Steam library icon before its name, for non-Steam games too.
+
 ## 1.1.40
 
 ### Changed

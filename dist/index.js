@@ -711,8 +711,39 @@ function HelixSRPanel() {
             window.SP_REACT.createElement("div", { style: { fontSize: "0.8em", color: COLORS.ok } }, "After installing or updating, press Patch All.")),
         window.SP_REACT.createElement(NoticeRow, { notice: notice })));
 }
-function gameOptionLabel(game) {
-    return game.non_steam ? `${game.name} · non-Steam` : game.name;
+// The game's library icon from Steam's own store, as the library shows it. A non-Steam shortcut's icon loads after
+// the first request, so the lookup tries again a few times.
+const ICON_TRIES = 6;
+const ICON_RETRY_MS = 500;
+function GameIcon({ appid }) {
+    const [url, setUrl] = SP_REACT.useState("");
+    SP_REACT.useEffect(() => {
+        let timer, tries = 0;
+        setUrl("");
+        const look = () => {
+            try {
+                const store = window.appStore;
+                const app = store?.GetAppOverviewByAppID?.(Number(appid));
+                const found = app && store.GetIconURLForApp ? store.GetIconURLForApp(app) : "";
+                if (found)
+                    setUrl(found);
+                else if (store?.GetAppOverviewByAppID && ++tries < ICON_TRIES)
+                    timer = setTimeout(look, ICON_RETRY_MS);
+            }
+            catch (e) {
+                setUrl("");
+            }
+        };
+        look();
+        return () => clearTimeout(timer);
+    }, [appid]);
+    return (window.SP_REACT.createElement("span", { style: { width: "1.6em", height: "1.6em", flex: "none", borderRadius: "3px", overflow: "hidden", backgroundColor: "rgba(255,255,255,0.08)" } },
+        url && window.SP_REACT.createElement("img", { src: url, alt: "", style: { display: "block", width: "100%", height: "100%", objectFit: "contain" }, onError: () => setUrl("") })));
+}
+function GameLabel({ game }) {
+    return (window.SP_REACT.createElement("span", { style: { display: "flex", alignItems: "center", gap: "8px", minWidth: 0 } },
+        window.SP_REACT.createElement(GameIcon, { appid: game.appid }),
+        window.SP_REACT.createElement("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, game.non_steam ? `${game.name} · non-Steam` : game.name)));
 }
 // The Lite toggle's steps, DOS style. It only shows while they run: the result box says how they ended.
 function LiteProgressBox({ progress }) {
@@ -1180,7 +1211,7 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
     };
     return (window.SP_REACT.createElement(window.SP_REACT.Fragment, null, window.SP_REACT.createElement(DFL.PanelSection, { title: "Game — Patch All" },
         window.SP_REACT.createElement(DFL.PanelSectionRow, null,
-            window.SP_REACT.createElement(DFL.DropdownItem, { rgOptions: games.map((g) => ({ data: g.appid, label: gameOptionLabel(g) })), selectedOption: appid, onMenuOpened: () => void refreshGames(), onChange: (o) => pickGame(o.data), strDefaultLabel: "Select a game..." })),
+            window.SP_REACT.createElement(DFL.DropdownItem, { rgOptions: games.map((g) => ({ data: g.appid, label: window.SP_REACT.createElement(GameLabel, { game: g }) })), selectedOption: appid, onMenuOpened: () => void refreshGames(), onChange: (o) => pickGame(o.data), strDefaultLabel: "Select a game..." })),
         // The game's Patch All status first: what is on before any of the options below.
         status && appid && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
             window.SP_REACT.createElement("div", { style: { fontSize: "0.85em", padding: "8px", backgroundColor: "rgba(255,255,255,0.05)", borderRadius: "4px" } },
