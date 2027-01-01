@@ -4696,8 +4696,109 @@ class _BatteryMixin:
             return {"status": "error", "message": "Could not change the charge limit."}
 
 
+# ===== Discover (Flatpak) updates =====
+FLATPAK_UPDATE_UNIT = "jedi-flatpak-update"
+FLATPAK_CHECK_TIMEOUT = 180
+FLATPAK_UPDATE_TIMEOUT = 7200
+
+
+class _FlatpakMixin:
+    """Updates the Flatpak apps and runtimes, which is what Discover does on SteamOS, without Desktop Mode.
+
+    Flatpak lets the user's active session update without a password, but Decky runs plugins outside of it: the
+    commands go through the user's systemd, which belongs to that session.
+    """
+
+    # What the panel's terminal box shows, and how the last run ended: {"status", "message"}.
+    _flatpak_job = {"active": False, "lines": [], "result": None}
+
+    def _flatpak_command(self, args: list[str], timeout: int, unit: str = "") -> tuple[list[str], dict]:
+        """(command, environment) that runs flatpak in the user's session, for at most timeout seconds."""
+        env = self._helixsr_clean_env()
+        runtime = env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime}/bus")
+        for tool in ("flatpak", "systemd-run"):
+            if not shutil.which(tool, path=env["PATH"]):
+                raise RuntimeError(f"{tool} not found on this system.")
+        command = ["systemd-run", "--user", "--quiet", "--collect", "--pipe", "--wait",
+                   "-p", f"RuntimeMaxSec={timeout}", "-E", "LC_ALL=C"]
+        if unit:
+            command.append(f"--unit={unit}")
+        return [*command, "flatpak", *args], env
+
+    @staticmethod
+    def _flatpak_ref(ref: str) -> str:
+        """app/org.mozilla.firefox/x86_64/stable -> org.mozilla.firefox/x86_64/stable"""
+        return re.sub(r"^(app|runtime)/", "", ref.strip())
+
+    def _flatpak_pending(self) -> dict:
+        """{ref: name} of the installed apps and runtimes that have an update."""
+        command, env = self._flatpak_command(["remote-ls", "--updates", "--columns=ref,name"], FLATPAK_CHECK_TIMEOUT)
+        result = subprocess.run(command, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL,
+                                timeout=FLATPAK_CHECK_TIMEOUT + 20)
+        if result.returncode != 0:
+            errors = result.stderr.strip().splitlines()
+            raise RuntimeError(errors[-1] if errors else "Could not check for updates.")
+        pending = {}
+        for line in result.stdout.splitlines():
+            ref, _, name = line.partition("\t")
+            ref = self._flatpak_ref(ref)
+            if ref:
+                pending[ref] = name.strip() or ref.split("/")[0]
+        return pending
+
+    def _run_flatpak_update(self, lines: list[str]) -> dict:
+        lines.append("Checking for updates...")
+        pending = self._flatpak_pending()
+        if not pending:
+            return {"status": "success", "message": "Discover apps are up to date."}
+        lines.append(f"{len(pending)} update{'s' if len(pending) != 1 else ''} found")
+        command, env = self._flatpak_command(["update", "-y", "--noninteractive"], FLATPAK_UPDATE_TIMEOUT, FLATPAK_UPDATE_UNIT)
+        seen, error = set(), ""
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                              text=True, errors="replace", env=env) as proc:
+            for line in proc.stdout:
+                step = re.match(r"(?:Updating|Installing) (\S+)", line)
+                ref = self._flatpak_ref(step.group(1)) if step else ""
+                # Translations and other extras it brings along aren't in the list: they don't count.
+                if ref in pending and ref not in seen:
+                    seen.add(ref)
+                    lines.append(f"[{len(seen)}/{len(pending)}] {pending[ref]}")
+                elif re.match(r"error:|Error:|Failed", line):
+                    error = line.strip()
+                    decky.logger.error(f"[Flatpak] {error}")
+        # What is still listed wasn't updated, whatever the command said.
+        lines.append("Verifying...")
+        left = [name for ref, name in self._flatpak_pending().items() if ref in pending]
+        done = len(pending) - len(left)
+        if left or proc.returncode != 0:
+            reason = error or (f"Not updated: {', '.join(left)}" if left else "Flatpak stopped with an error.")
+            return {"status": "error", "message": f"{done} of {len(pending)} updated.\n{reason}"}
+        return {"status": "success", "message": f"{done} Discover update{'s' if done != 1 else ''} installed."}
+
+    async def _flatpak_update_task(self, job: dict) -> None:
+        try:
+            job["result"] = await asyncio.to_thread(self._run_flatpak_update, job["lines"])
+        except Exception as exc:
+            decky.logger.error(f"[Flatpak] update failed: {exc}")
+            job["result"] = {"status": "error", "message": f"Could not update: {exc}"}
+        finally:
+            job["active"] = False
+
+    async def update_flatpaks(self) -> dict:
+        """Checks and updates in the background; get_flatpak_update_progress says how it goes."""
+        if not self._flatpak_job["active"]:
+            self._flatpak_job = {"active": True, "lines": [], "result": None}
+            self._flatpak_task = asyncio.get_running_loop().create_task(self._flatpak_update_task(self._flatpak_job))
+        return {"status": "success"}
+
+    async def get_flatpak_update_progress(self) -> dict:
+        job = self._flatpak_job
+        return {"active": job["active"], "lines": list(job["lines"]), "result": job["result"]}
+
+
 # ===== Unified plugin =====
-class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin, _BatteryMixin):
+class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin, _BatteryMixin, _FlatpakMixin):
     # Coexistence policy ("fixed + auto-merge"): ReShade owns the graphics proxy slot
     # (default dxgi); OptiScaler/Framegen is forced onto a non-graphics proxy so the two
     # never fight over the same file.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.45
+
+### Added
+- **Update Discover apps** in **Miscellaneous**: checks and installs every Flatpak update in the background, without Desktop Mode or a password. A small terminal box shows the steps while it runs.
+
 ## 1.1.44
 
 ### Added

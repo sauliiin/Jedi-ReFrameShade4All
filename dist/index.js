@@ -784,8 +784,8 @@ function GameLabel({ game }) {
         window.SP_REACT.createElement(GameIcon, { appid: game.appid }),
         window.SP_REACT.createElement("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, game.non_steam ? `${game.name} · non-Steam` : game.name)));
 }
-// The Lite toggle's steps, DOS style. It only shows while they run: the result box says how they ended.
-function LiteProgressBox({ progress }) {
+// A background job's steps, DOS style. It only shows while they run: the result box says how they ended.
+function TerminalBox({ progress }) {
     const lines = (progress?.lines || []).map((line) => `C:\\> ${line}`);
     if (progress?.total) {
         const percent = Math.min(100, Math.floor((progress.bytes / progress.total) * 100));
@@ -1172,7 +1172,7 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
                 window.SP_REACT.createElement(DFL.ToggleField, { label: "Proton FSR4", description: "FSR 3.1 games run FSR 4, without OptiScaler. Downloads the latest Proton-CachyOS.", checked: !!fsr4Choice, disabled: busy || !cachyos, onChange: (v) => void handleFsr4Choice(v ? DEFAULT_FSR4_CHOICE : "") })),
             fsr4Choice && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
                 window.SP_REACT.createElement(DFL.DropdownItem, { label: "FSR version", rgOptions: FSR4_CHOICE_OPTIONS, selectedOption: fsr4Choice, disabled: busy, onChange: (o) => void handleFsr4Choice(o.data) }))),
-            liteBoxVisible && window.SP_REACT.createElement(LiteProgressBox, { progress: liteProgress }),
+            liteBoxVisible && window.SP_REACT.createElement(TerminalBox, { progress: liteProgress }),
             protonNeedsRestart && window.SP_REACT.createElement(RestartSteamRows, { busy: busy }),
             protonOutdated && !busy && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
                 window.SP_REACT.createElement(DFL.ButtonItem, { layout: "below", description: `The game's Proton can't run ${FSR4_CHOICES[fsr4Choice].label}.`, onClick: () => void handleFsr4Choice(fsr4Choice) }, `Switch to ${LATEST_TOOL_LABEL}`))),
@@ -1825,6 +1825,8 @@ function ReShadeInstallerSection({ appid, addon, setAddon, engineCheck, onEngine
 
 const getBatteryLimitStatus = callable("get_battery_limit_status");
 const setBatteryLimit = callable("set_battery_limit");
+const updateFlatpaks = callable("update_flatpaks");
+const getFlatpakUpdateProgress = callable("get_flatpak_update_progress");
 // The password only goes to sudo for that one change: it isn't kept anywhere.
 function SudoPasswordModal({ onSubmit, closeModal }) {
     const [password, setPassword] = SP_REACT.useState("");
@@ -1844,9 +1846,44 @@ function MiscellaneousSection() {
             await logError(`MiscellaneousSection -> status: ${String(e)}`);
         }
     };
+    const [flatpak, setFlatpak] = SP_REACT.useState(null);
+    // True while this panel follows an update, so its end is told once.
+    const flatpakRunning = SP_REACT.useRef(false);
+    const refreshFlatpak = async () => {
+        try {
+            const job = await getFlatpakUpdateProgress();
+            setFlatpak(job);
+            if (flatpakRunning.current && !job.active && job.result)
+                (job.result.status === "success" ? say.done : say.fail)(job.result.message);
+            flatpakRunning.current = job.active;
+        }
+        catch (e) {
+            await logError(`MiscellaneousSection -> flatpak progress: ${String(e)}`);
+        }
+    };
+    const handleFlatpakUpdate = async () => {
+        try {
+            say.clear();
+            await updateFlatpaks();
+            flatpakRunning.current = true;
+            await refreshFlatpak();
+        }
+        catch (e) {
+            say.fail(String(e));
+            await logError(`MiscellaneousSection -> flatpak update: ${String(e)}`);
+        }
+    };
+    // The first read also finds an update still running from before the section was closed.
     SP_REACT.useEffect(() => {
         void refresh();
+        void refreshFlatpak();
     }, []);
+    SP_REACT.useEffect(() => {
+        if (!flatpak?.active)
+            return () => { };
+        const id = setInterval(() => void refreshFlatpak(), 1000);
+        return () => clearInterval(id);
+    }, [flatpak?.active]);
     const apply = async (enabled, password = "") => {
         try {
             setBusy(true);
@@ -1871,6 +1908,9 @@ function MiscellaneousSection() {
     return (window.SP_REACT.createElement(DFL.PanelSection, { title: "Miscellaneous" },
         window.SP_REACT.createElement(DFL.PanelSectionRow, null,
             window.SP_REACT.createElement(DFL.ToggleField, { label: "Limit battery to 80%", description: battery && !battery.supported ? "Not available: this device's driver has no charge limit." : "Stops charging at 80%. Asks for the sudo password.", checked: !!battery?.enabled, disabled: busy || !battery?.supported, onChange: (v) => void apply(v) })),
+        window.SP_REACT.createElement(DFL.PanelSectionRow, null,
+            window.SP_REACT.createElement(DFL.ButtonItem, { layout: "below", description: "Updates every Flatpak app in the background, without Desktop Mode.", onClick: () => void handleFlatpakUpdate(), disabled: !flatpak || flatpak.active }, flatpak?.active ? "Updating…" : "Update Discover apps")),
+        flatpak?.active && window.SP_REACT.createElement(TerminalBox, { progress: flatpak }),
         window.SP_REACT.createElement(NoticeRow, { notice: notice })));
 }
 
@@ -1993,7 +2033,7 @@ function MainContent() {
         window.SP_REACT.createElement("style", null, panelCss()),
         window.SP_REACT.createElement(SteamGameCombinedSection, { fsr4Variant: fsr4Variant, appid: selectedAppid, setAppid: setSelectedAppid, addon: addon, advanced: advanced, onEnginesChanged: onEnginesChanged, advancedToggle: window.SP_REACT.createElement(DFL.PanelSection, null,
                 window.SP_REACT.createElement(DFL.PanelSectionRow, null,
-                    window.SP_REACT.createElement(DFL.ToggleField, { label: "Advanced controls", description: "Per-engine apply, proxy DLL, shaders, battery limit.", checked: advanced, onChange: setAdvanced }))), advancedSections: window.SP_REACT.createElement(window.SP_REACT.Fragment, null,
+                    window.SP_REACT.createElement(DFL.ToggleField, { label: "Advanced controls", description: "Per-engine apply, proxy DLL, shaders, battery limit, Discover updates.", checked: advanced, onChange: setAdvanced }))), advancedSections: window.SP_REACT.createElement(window.SP_REACT.Fragment, null,
                 window.SP_REACT.createElement(OptiScalerControls, { fgmodInfo: fgmodInfo, fsr4Variant: fsr4Variant, appid: selectedAppid }),
                 window.SP_REACT.createElement(ReShadeInstallerSection, { appid: selectedAppid, addon: addon, setAddon: setAddon, engineCheck: engineCheck, onEnginesChanged: onEnginesChanged }),
                 window.SP_REACT.createElement(MiscellaneousSection, null)) }),

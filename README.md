@@ -110,6 +110,7 @@ At runtime both mods hook the DXGI swap‑chain — ReShade for post‑processin
 - **Limit battery to 80%**: turns the Linux kernel's own charge limit on or off, for devices whose menus don't offer it, such as the Legion Go S. It uses the battery's `charge_types` (`Long_Life`, a fixed limit set by the device's firmware: 80% on the Legion Go family) or `charge_control_end_threshold` (80 / 100), whichever the driver has. With neither, the toggle is disabled.
 - Only root can change it, so it asks for the sudo password each time. The password goes straight to `sudo` and is never stored or logged. If you never set one: Desktop Mode → Konsole → `passwd`.
 - The toggle shows what the device reports. Whether the limit survives a restart depends on the device's firmware.
+- **Update Discover apps**: checks and installs every Flatpak update (apps and runtimes, which is what Discover updates on SteamOS) in the background, with no need for Desktop Mode or a password. A small terminal box shows the steps while it runs, and the result says what couldn't be updated. System updates stay in Steam's settings.
 
 **Coexistence**
 - Automatic, conflict‑free default slots (ReShade `dxgi`, Frame Gen `winmm`) + a **manual slot override** per game.
@@ -138,7 +139,7 @@ See [Building](#building) below, then zip the folder (with `bin/` + `dist/`) and
 **Advanced controls** (toggle near the top) expose the original per‑engine UIs when you need them:
 - OptiScaler: proxy DLL, **Apply only OptiScaler** / **Remove only OptiScaler**.
 - ReShade: add‑ons (on by default) and AutoHDR toggles, shader pack selection, **Apply only ReShade** / **Remove only ReShade**.
-- Miscellaneous: **Limit battery to 80%**.
+- Miscellaneous: **Limit battery to 80%**, **Update Discover apps**.
 - Coexistence / DLL slots: inspect what's active and override the Frame Generation slot per game.
 
 > **Removing one mod keeps the other one working.** OptiScaler's cleanup puts back the game DLLs it had set aside, so **Remove only OptiScaler** re‑links ReShade afterwards; both partial removals then rewrite the launch options for whatever stays behind (and give back your own when nothing does). Removing ReShade also deletes `ReShadePreset.ini`.
@@ -161,7 +162,7 @@ The OptiScaler binaries (`bin/`) and ReShade assets are mostly **not committed**
 
 ```
 Jedi-ReFrameShade4All/
-├─ main.py                  # merged back-end: _OptiScalerMixin + _ReShadeMixin + _HelixSRMixin + _LsfgMixin + _BatteryMixin → Plugin
+├─ main.py                  # merged back-end: _OptiScalerMixin + _ReShadeMixin + _HelixSRMixin + _LsfgMixin + _BatteryMixin + _FlatpakMixin → Plugin
 ├─ defaults/py_modules/lsfg_vk/  # MAKO services from Jedi LSFG-VK (MAKO install, profiles, ~/.jedi-lsfg wrapper)
 ├─ plugin.json              # Decky manifest (name/id: Jedi-ReFrameShade4All)
 ├─ package.json             # version and remote_binary list
@@ -170,7 +171,7 @@ Jedi-ReFrameShade4All/
 └─ dist/index.js            # the frontend, edited directly (no build step)
 ```
 
-The **Advanced controls** toggle shows three sections — **FRAMEGEN MANAGEMENT**, showing the bundled OptiScaler's version, **RESHADE MANAGEMENT**, showing install state, version, and *up to date / update available* with an Install/Update button, and **MISCELLANEOUS**, with the battery limit.
+The **Advanced controls** toggle shows three sections — **FRAMEGEN MANAGEMENT**, showing the bundled OptiScaler's version, **RESHADE MANAGEMENT**, showing install state, version, and *up to date / update available* with an Install/Update button, and **MISCELLANEOUS**, with the battery limit and Discover updates.
 
 **Back‑end architecture:** the two original `main.py` files are combined into one Decky‑safe `Plugin` class using mixins (`_OptiScalerMixin`, `_ReShadeMixin`). Method‑name collisions (`_main`, `_unload`, `list_installed_games`, `log_error`) are resolved in the final `Plugin`, which also adds the one‑button flow (`patch_all_game` / `unpatch_all_game`) and the coexistence layer (`patch_game` slot override, `get_combined_game_status`). `patch_all_game` applies Frame Generation (winmm) **before** ReShade (dxgi) so OptiScaler's proxy cleanup can't displace ReShade's DLL.
 
