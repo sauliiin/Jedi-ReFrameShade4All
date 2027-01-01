@@ -256,64 +256,26 @@ HELIXSR_META_FILENAME = ".jedi-helixsr.json"
 HELIXSR_GAME_SUBDIR = "HelixSR"
 HELIXSR_GAME_MARKER = "jedi-helixsr.json"
 
-# Proton-CachyOS takes an absolute file path in PROTON_FSR4_UPGRADE and copies that amdxcffx64.dll
-# into the prefix's system32 instead of downloading one. The Lite DLL is kept here for it.
+# What the Proton FSR4 toggle keeps per game: the Proton it had before, and whether it waits for a Steam restart.
+# Also the fallback DLLs below. Up to 1.1.42 the Lite toggle always injected its DLL from here.
 PROTON_FSR4_LITE_DIRNAME = "fgmod-proton-fsr4"
 
-# Releases up to cachyos-11.0-20261015 predate that (protonfixes ef718b0): they take the path as a version
-# name, find none and download 4.1.1. The plugin installs a copy of the newest release into
-# compatibilitytools.d with protonfixes/upscalers.py patched to take the path.
 PROTON_CACHYOS_RELEASES_API = "https://api.github.com/repos/CachyOS/proton-cachyos/releases?per_page=10"
 PROTON_CACHYOS_ASSET_RE = re.compile(r"^(proton-cachyos-[A-Za-z0-9._-]+-x86_64)\.tar\.xz$")
-PROTON_LITE_SUFFIX = "-jedi-fsr4lite"
-# One internal name for every release, so an update replaces the copy in place: games set to it keep it and
-# Steam keeps a single entry. Up to 1.1.23 the name carried the release (proton-cachyos-<release>-jedi-fsr4lite).
-PROTON_LITE_TOOL_NAME = "proton-cachyos" + PROTON_LITE_SUFFIX
-PROTON_LITE_RELEASE_FILE = ".jedi-proton-lite.json"   # in each copy the plugin installs: the release it came from
-# The Proton-CachyOS FSR4 toggle's Proton: the newest release as it comes, under one name that stays across updates.
+# Proton-CachyOS downloads amdxcffx64.dll from this list, and takes the newest one when it lacks the version asked for.
+PROTON_UPSCALERS_MANIFEST = "https://loathingkernel.github.io/proton-upscalers/manifest.json"
+PROTON_UPSCALERS_FSR4_KEY = "fsr_40_drv"
+PROTON_FSR4_CHECK_TIMEOUT = 8
+# The plugin's own copies (the same files), given to Proton-CachyOS by path when it can't download that version.
+PROTON_FSR4_FALLBACKS = {"4.1.2": FSR4_LITE_412_ASSET, "4.1.1": FSR4_VALVE_411_ASSET}
+
+# The Proton FSR4 toggle's Proton: the newest release as it comes, under one name that stays across updates, so an
+# update replaces the copy in place and games set to it keep it.
 PROTON_LATEST_TOOL_NAME = "proton-cachyos-jedi-latest"
 PROTON_LATEST_LABEL = "Proton-CachyOS Latest"
-PROTON_LITE_MARKER = "# Jedi-ReFrameShade4All: local dll"
-PROTON_LITE_UPSCALER_PATCHES = (
-    (
-        "def __get_dll_manifest(upscaler: str, version: str = 'default') -> dict:\n"
-        "    dlls = __get_manifest()[upscaler]\n",
-        "def __get_dll_manifest(upscaler: str, version: str = 'default') -> dict:\n"
-        f"    {PROTON_LITE_MARKER}: an absolute file path as the version uses that file.\n"
-        "    local = Path(version)\n"
-        "    if local.is_absolute() and local.is_file():\n"
-        "        with local.open('rb') as local_fd:\n"
-        "            local_md5 = hashlib.md5(local_fd.read()).hexdigest().upper()\n"
-        "        return {\n"
-        "            'version': f'local-{local_md5}',\n"
-        "            'download_url': str(local),\n"
-        "            'file_description': upscaler,\n"
-        "            'is_dev_file': False,\n"
-        "            'is_bundle': False,\n"
-        "            'md5_hash': local_md5,\n"
-        "            'zip_md5_hash': local_md5,\n"
-        "        }\n"
-        "    dlls = __get_manifest()[upscaler]\n",
-    ),
-    (
-        "def __download_extract_zip(item: dict, cache: Path, dst: Path) -> None:\n",
-        "def __download_extract_zip(item: dict, cache: Path, dst: Path) -> None:\n"
-        f"    {PROTON_LITE_MARKER}: copied as is.\n"
-        "    if Path(item['download_url']).is_absolute():\n"
-        "        dst.parent.mkdir(parents=True, exist_ok=True)\n"
-        "        with Path(item['download_url']).open('rb') as src_fd, dst.open('wb') as dst_fd:\n"
-        "            dst_fd.write(src_fd.read())\n"
-        "        return\n",
-    ),
-    (
-        "    if 'fsr4' in upscaler_replace:\n"
-        "        pass\n",
-        "    if 'fsr4' in upscaler_replace:\n"
-        f"        {PROTON_LITE_MARKER}: turns FSR4_UPGRADE on, as newer releases do.\n"
-        "        if Path(fsr4_version).is_absolute():\n"
-        "            env.setdefault('FSR4_UPGRADE', '1')\n",
-    ),
-)
+PROTON_RELEASE_FILE = ".jedi-proton-lite.json"   # in the copy: the release it came from
+# Proton-CachyOS from cachyos-11.0-20261203 on reads this variable (in win32u.so) to pick FSR 4.1.2's model.
+PROTON_FSR4_MODEL_ENV = b"PROTON_FSR4_MODEL"
 HELIXSR_DLL_FFX = "amd_fidelityfx_dx12.dll"   # up to 1.4 and from 1.7: an FSR 3.1 replacement
 HELIXSR_DLL_NGX = "nvngx.dll"                 # 1.5/1.6 (withdrawn): a DLSS replacement, not supported here
 HELIXSR_OUT_SUBDIR = "HelixSR-fsrfg"          # 2.0+: HelixSR's DLL (and what the setup builds) is in this folder
@@ -4767,7 +4729,7 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
             decky.logger.warning(f"[JediReFrameShade] launch-option merge failed: {exc}")
         return result
 
-    # ── Proton-CachyOS FSR4_UPGRADE: only checks the game's compat tool, never downloads it ──
+    # ── Proton FSR4: Proton-CachyOS's own FSR 4, without OptiScaler ──
     def _vdf_block(self, text: str, key: str) -> str:
         """Body of the first `"key" { ... }` block in a VDF text (braces balanced)."""
         match = re.search(r'"' + re.escape(key) + r'"\s*\{', text, re.IGNORECASE)
@@ -4826,21 +4788,40 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
         label = re.search(r'"display_name"\s*"([^"]*)"', found[1])
         return label.group(1) if label else found[0].parent.name
 
-    def _proton_takes_dll_path(self, tool_dir: Path) -> bool:
-        """True when this Proton's protonfixes copies a DLL given by path in PROTON_FSR4_UPGRADE."""
-        try:
-            text = (tool_dir / "protonfixes" / "upscalers.py").read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return False
-        return "__get_dll_manifest_from_path" in text or PROTON_LITE_MARKER in text
+    _proton_model_cache: dict = {}
 
-    def _proton_lite_installs(self) -> list[Path]:
-        found = []
-        for root in self._steam_root_candidates():
-            base = root / "compatibilitytools.d"
-            if base.is_dir():
-                found += [d for d in base.iterdir() if d.is_dir() and d.name.endswith(PROTON_LITE_SUFFIX)]
-        return sorted({d.resolve(): d for d in found}.values())
+    def _proton_selects_model(self, tool_dir: Path) -> bool:
+        """True when this Proton takes PROTON_FSR4_MODEL (Lite, RDNA2 or full FSR 4.1.2)."""
+        for lib in tool_dir.glob("files/lib*/wine/x86_64-unix/win32u.so"):
+            try:
+                stat = lib.stat()
+                key = (str(lib), stat.st_mtime_ns, stat.st_size)
+                if key not in self._proton_model_cache:
+                    self._proton_model_cache[key] = PROTON_FSR4_MODEL_ENV in lib.read_bytes()
+                if self._proton_model_cache[key]:
+                    return True
+            except OSError:
+                continue
+        return False
+
+    def _proton_model_tools(self) -> list[str]:
+        """Internal names of the installed Proton-CachyOS copies that take PROTON_FSR4_MODEL."""
+        bases = [root / "compatibilitytools.d" for root in self._steam_root_candidates()]
+        bases.append(Path("/usr/share/steam/compatibilitytools.d"))
+        names = set()
+        for base in bases:
+            for vdf in base.glob("*cachyos*/compatibilitytool.vdf"):
+                if not self._proton_selects_model(vdf.parent):
+                    continue
+                names.add(vdf.parent.name)
+                try:
+                    text = vdf.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                name = re.search(r'"compat_tools"\s*\{\s*(?://[^\n]*\s*)*"([^"]+)"', text)
+                if name:
+                    names.add(name.group(1))
+        return sorted(names)
 
     def _proton_latest_installs(self) -> list[Path]:
         found = []
@@ -4853,10 +4834,8 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
     async def get_cachyos_fsr4_status(self, appid) -> dict:
         try:
             tool = self._compat_tool_for_app(str(appid))
-            found = self._compat_tool_vdf(tool) if tool else None
             label = self._compat_tool_label(tool) if tool else ""
             supported = "cachyos" in f"{tool} {label}".lower().replace("-", "").replace("_", "")
-            lite = self._proton_lite_installs()
             latest = self._proton_latest_installs()
             previous = self._read_json_file(self._proton_lite_previous_file()).get(str(appid))
             pending = self._read_json_file(self._proton_lite_pending_file()).get(str(appid))
@@ -4865,40 +4844,52 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
                 "supported": supported,
                 "tool_name": tool,
                 "tool_label": label or tool,
-                "takes_dll_path": bool(found) and self._proton_takes_dll_path(found[0].parent),
-                "lite_tool_name": lite[-1].name if lite else None,
-                "lite_proton": self._compat_tool_label(lite[-1].name) or lite[-1].name if lite else None,
+                "model_tools": await asyncio.to_thread(self._proton_model_tools),
                 "latest_tool_name": latest[-1].name if latest else None,
                 "latest_proton": self._compat_tool_label(latest[-1].name) or PROTON_LATEST_LABEL if latest else None,
                 "previous_tool": previous if isinstance(previous, str) else None,
-                "pending": self._pending_kind(pending),
+                "pending": bool(pending),
             }
         except Exception as exc:
             decky.logger.warning(f"[JediReFrameShade] cachyos status failed for {appid}: {exc}")
             return {"status": "error", "supported": False, "message": str(exc)}
 
-    @_worker
-    async def prepare_cachyos_fsr4_lite(self) -> dict:
-        """Copy the FSR 4.1.2 Lite amdxcffx64.dll to ~/fgmod-proton-fsr4 for PROTON_FSR4_UPGRADE=<path>."""
-        self._lite_progress = {"active": True, "lines": ["Preparing FSR 4.1.2 Lite..."], "path": None, "total": None}
+    def _proton_offers_fsr4(self, version: str) -> bool:
+        """True when Proton-CachyOS's list has this FSR 4 version and its file is there to download."""
+        headers = {"User-Agent": "Decky-Framegen"}
         try:
-            name = FSR4_LITE_412_ASSET["name"]
-            src = self._ensure_runtime_binaries([name]) / name
-            if not src.is_file():
-                return {"status": "error", "message": f"Required bundled asset missing: {name}"}
-            self._verify_bundled_asset(src, FSR4_LITE_412_ASSET["sha256"], name)
-            dst_dir = Path(decky.HOME) / PROTON_FSR4_LITE_DIRNAME
-            dst = dst_dir / name
-            if not (dst.is_file() and self._file_sha256(dst).lower() == FSR4_LITE_412_ASSET["sha256"]):
-                dst_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
-                self._verify_bundled_asset(dst, FSR4_LITE_412_ASSET["sha256"], name)
-            return {"status": "success", "path": str(dst), "version": FSR4_LITE_412_ASSET["version"]}
+            with urlopen(Request(PROTON_UPSCALERS_MANIFEST, headers=headers), timeout=PROTON_FSR4_CHECK_TIMEOUT) as response:
+                entries = json.loads(response.read()).get(PROTON_UPSCALERS_FSR4_KEY) or []
+            url = next(e["download_url"] for e in entries if e.get("version") == version and not e.get("is_dev_file"))
+            with urlopen(Request(url, headers=headers, method="HEAD"), timeout=PROTON_FSR4_CHECK_TIMEOUT) as response:
+                return response.status == 200
+        except StopIteration:
+            decky.logger.warning(f"[ProtonFSR4] Proton-CachyOS doesn't list FSR {version}")
         except Exception as exc:
-            decky.logger.error(f"[JediReFrameShade] prepare_cachyos_fsr4_lite failed: {exc}")
-            return {"status": "error", "message": str(exc)}
-        finally:
-            self._lite_progress["active"] = False
+            decky.logger.warning(f"[ProtonFSR4] could not check FSR {version} in Proton-CachyOS's list: {exc}")
+        return False
+
+    def _proton_fsr4_fallback(self, version: str) -> str:
+        """The path of the plugin's copy of this FSR 4 DLL, or "" when Proton-CachyOS can download it itself."""
+        asset = PROTON_FSR4_FALLBACKS.get(version)
+        if not asset or self._proton_offers_fsr4(version):
+            return ""
+        dst = Path(decky.HOME) / PROTON_FSR4_LITE_DIRNAME / asset["name"]
+        if not (dst.is_file() and self._file_sha256(dst).lower() == asset["sha256"]):
+            src = self._ensure_runtime_binaries([asset["name"]]) / asset["name"]
+            self._verify_bundled_asset(src, asset["sha256"], asset["name"])
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            part = dst.with_name(f".{dst.name}.part")
+            shutil.copy2(src, part)
+            os.replace(part, dst)
+        return str(dst)
+
+    async def get_proton_fsr4_fallback(self, version) -> dict:
+        try:
+            return {"status": "success", "path": await asyncio.to_thread(self._proton_fsr4_fallback, str(version))}
+        except Exception as exc:
+            decky.logger.error(f"[ProtonFSR4] fallback for FSR {version} failed: {exc}")
+            return {"status": "error", "path": "", "message": str(exc)}
 
     def _proton_cachyos_latest_release(self) -> dict:
         """Newest published Proton-CachyOS release with an x86_64 tarball and its .sha512sum."""
@@ -4922,29 +4913,9 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
                     }
         raise RuntimeError("No Proton-CachyOS release with an x86_64 tarball found on GitHub.")
 
-    def _patch_proton_upscalers(self, tool_dir: Path) -> str:
-        """Makes this Proton's protonfixes take a DLL path. "native" when it already does."""
-        if self._proton_takes_dll_path(tool_dir):
-            return "native"
-        path = tool_dir / "protonfixes" / "upscalers.py"
-        text = path.read_text(encoding="utf-8")
-        for old, new in PROTON_LITE_UPSCALER_PATCHES:
-            if text.count(old) != 1:
-                raise RuntimeError(
-                    "This Proton-CachyOS release's protonfixes changed in a way the plugin hasn't been checked against."
-                )
-            text = text.replace(old, new)
-        path.write_text(text, encoding="utf-8")
-        for cached in (tool_dir / "protonfixes" / "__pycache__").glob("upscalers.*.pyc"):
-            cached.unlink(missing_ok=True)
-        return "patched"
-
-    def _proton_lite_release(self, tool_dir: Path) -> str:
-        """The Proton-CachyOS release (tarball base name) a copy the plugin installed was made from."""
-        base = str(self._read_json_file(tool_dir / PROTON_LITE_RELEASE_FILE).get("base") or "")
-        if not base and tool_dir.name.endswith(PROTON_LITE_SUFFIX) and tool_dir.name != PROTON_LITE_TOOL_NAME:
-            base = tool_dir.name[: -len(PROTON_LITE_SUFFIX)]
-        return base
+    def _proton_release(self, tool_dir: Path) -> str:
+        """The Proton-CachyOS release (tarball base name) the plugin's copy was made from."""
+        return str(self._read_json_file(tool_dir / PROTON_RELEASE_FILE).get("base") or "")
 
     @staticmethod
     def _proton_lite_in_use(tool_dir: Path) -> bool:
@@ -4960,7 +4931,7 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
                 continue
         return False
 
-    # What the Lite toggle's box in the panel shows: the steps so far and the file being downloaded.
+    # What the Proton FSR4 toggle's box in the panel shows: the steps so far and the file being downloaded.
     _lite_progress = {"active": False, "lines": [], "path": None, "total": None}
 
     def _lite_log(self, line: str) -> None:
@@ -4981,23 +4952,16 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
             "total": progress["total"] if progress["path"] else None,
         }
 
-    def _install_proton_lite(self, latest: bool = False) -> dict:
-        """Installs the newest Proton-CachyOS, or updates the copy when a newer release is out. The Lite Proton
-        (latest=False) is patched to take the Lite DLL; Proton-CachyOS Latest (latest=True) is the release as is."""
-        if latest:
-            installed = self._proton_latest_installs()
-            current = installed[-1] if installed else None
-            what = PROTON_LATEST_LABEL
-        else:
-            installed = self._proton_lite_installs()
-            current = installed[-1] if installed and self._proton_takes_dll_path(installed[-1]) else None
-            what = "Lite Proton"
+    def _install_proton_latest(self) -> dict:
+        """Installs the newest Proton-CachyOS as it comes, or updates the copy when a newer release is out."""
+        installed = self._proton_latest_installs()
+        current = installed[-1] if installed else None
 
         def keep_current(reason: str) -> dict:
             name = current.name
             return {"status": "success", "tool_name": name, "tool_label": self._compat_tool_label(name) or name,
-                    "release": self._release_short(self._proton_lite_release(current)),
-                    "patch": "existing", "updated": False, "message": reason}
+                    "release": self._release_short(self._proton_release(current)),
+                    "updated": False, "message": reason}
 
         self._lite_log("Checking Proton-CachyOS...")
         try:
@@ -5008,18 +4972,18 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
                 return keep_current("")
             raise
         self._lite_log(f"Latest: {self._release_short(release['base'])}")
-        if current and self._proton_lite_release(current) == release["base"]:
+        if current and self._proton_release(current) == release["base"]:
             self._lite_log("Already up to date")
             return keep_current("")
         if current and self._proton_lite_in_use(current):
-            return keep_current(f"{what} update skipped: close the game first.")
+            return keep_current(f"{PROTON_LATEST_LABEL} update skipped: close the game first.")
         try:
-            return self._install_proton_lite_release(release, current, latest)
+            return self._install_proton_release(release, current)
         except Exception as exc:
-            # A newer release the patch can't handle (or a failed download) leaves the working copy in place.
+            # A failed download leaves the working copy in place.
             if current:
                 decky.logger.warning(f"[ProtonLite] update to {release['tag']} failed, keeping {current.name}: {exc}")
-                return keep_current(f"{what} update failed: {exc}")
+                return keep_current(f"{PROTON_LATEST_LABEL} update failed: {exc}")
             raise
 
     @staticmethod
@@ -5027,13 +4991,13 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
         """proton-cachyos-11.0-20261015-slr-x86_64 -> 11.0-20261015-slr"""
         return base.replace("proton-cachyos-", "").replace("-x86_64", "")
 
-    def _install_proton_lite_release(self, release: dict, current: Path | None, latest: bool = False) -> dict:
+    def _install_proton_release(self, release: dict, current: Path | None) -> dict:
         roots = [r for r in self._steam_root_candidates() if r.is_dir()]
         if not roots:
             raise RuntimeError("Steam folder not found.")
         base = roots[0] / "compatibilitytools.d"
         base.mkdir(parents=True, exist_ok=True)
-        name = PROTON_LATEST_TOOL_NAME if latest else PROTON_LITE_TOOL_NAME
+        name = PROTON_LATEST_TOOL_NAME
         staging = base / f".{name}.staging"
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir()
@@ -5073,25 +5037,16 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
             vdf = tool_dir / "compatibilitytool.vdf"
             if not vdf.is_file():
                 raise RuntimeError("compatibilitytool.vdf not found in the Proton-CachyOS tarball.")
-            if latest:
-                patch = "none"
-                label = PROTON_LATEST_LABEL
-            else:
-                self._lite_log("Injecting FSR 4.1.2 Lite...")
-                patch = self._patch_proton_upscalers(tool_dir)
-                label = release["base"].replace("proton-cachyos-", "Proton-CachyOS ") + " (FSR4 Lite)"
             # Its own internal name and label, so it sits next to the stock Proton-CachyOS in Steam.
             text = vdf.read_text(encoding="utf-8", errors="replace")
             text = re.sub(r'"' + re.escape(release["base"]) + r'"(\s*(?://[^\n]*)?\s*\{)', f'"{name}"\\1', text, count=1)
-            text = re.sub(r'"display_name"\s*"[^"]*"', f'"display_name" "{label}"', text, count=1)
+            text = re.sub(r'"display_name"\s*"[^"]*"', f'"display_name" "{PROTON_LATEST_LABEL}"', text, count=1)
             if f'"{name}"' not in text:
                 raise RuntimeError("Unexpected compatibilitytool.vdf in the Proton-CachyOS tarball.")
             vdf.write_text(text, encoding="utf-8")
-            self._write_json_file(tool_dir / PROTON_LITE_RELEASE_FILE, {"tag": release["tag"], "base": release["base"]})
+            self._write_json_file(tool_dir / PROTON_RELEASE_FILE, {"tag": release["tag"], "base": release["base"]})
             self._lite_log("Installing in Steam...")
-            # The previous copy goes (the same name in place, or the old per-release name), so Steam lists one.
-            # It's moved aside first, so a failed swap puts it back instead of leaving half of it.
-            olds = self._proton_latest_installs() if latest else self._proton_lite_installs()
+            # The previous copy is moved aside first, so a failed swap puts it back instead of leaving half of it.
             target = base / name
             trash = base / f".{name}.old"
             shutil.rmtree(trash, ignore_errors=True)
@@ -5104,29 +5059,20 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
                     trash.rename(target)
                 raise
             shutil.rmtree(trash, ignore_errors=True)
-            for old in olds:
-                if old.resolve() != target.resolve():
-                    shutil.rmtree(old, ignore_errors=True)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-        decky.logger.info(f"[ProtonLite] installed {name} from {release['tag']} ({patch})")
-        return {"status": "success", "tool_name": name, "tool_label": label, "patch": patch,
+        decky.logger.info(f"[ProtonLite] installed {name} from {release['tag']}")
+        return {"status": "success", "tool_name": name, "tool_label": PROTON_LATEST_LABEL,
                 "release": self._release_short(release["base"]),
                 "updated": current is not None, "previous_tool_name": current.name if current else None}
 
-    async def install_proton_lite(self) -> dict:
-        return await self._install_proton_with_progress(latest=False)
-
     async def install_proton_latest(self) -> dict:
-        """Proton-CachyOS Latest for the Proton-CachyOS FSR4 toggle: downloads only when the copy is older."""
-        return await self._install_proton_with_progress(latest=True)
-
-    async def _install_proton_with_progress(self, latest: bool) -> dict:
+        """Proton-CachyOS Latest for the Proton FSR4 toggle: downloads only when the copy is older."""
         self._lite_progress["active"] = True
         try:
-            return await asyncio.to_thread(self._install_proton_lite, latest)
+            return await asyncio.to_thread(self._install_proton_latest)
         except Exception as exc:
-            decky.logger.error(f"[ProtonLite] install failed ({'latest' if latest else 'lite'}): {exc}")
+            decky.logger.error(f"[ProtonLatest] install failed: {exc}")
             return {"status": "error", "message": str(exc)}
         finally:
             self._lite_progress = {"active": False, "lines": [], "path": None, "total": None}
@@ -5135,7 +5081,7 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
         return Path(decky.HOME) / PROTON_FSR4_LITE_DIRNAME / "previous_compat_tools.json"
 
     async def remember_compat_tool(self, appid, tool_name: str) -> dict:
-        """Keeps the Proton a game had before the Lite toggle switched it, so turning it off puts it back."""
+        """Keeps the Proton a game had before the Proton FSR4 toggle switched it, so turning it off puts it back."""
         try:
             path = self._proton_lite_previous_file()
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -5150,27 +5096,17 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
     def _proton_lite_pending_file(self) -> Path:
         return Path(decky.HOME) / PROTON_FSR4_LITE_DIRNAME / "pending_compat_tools.json"
 
-    @staticmethod
-    def _pending_kind(value) -> str | None:
-        """"lite" or "latest": the Proton a game waits for. Up to 1.1.36 only Lite waited, saved as true."""
-        if value is True:
-            return "lite"
-        return value if value in ("lite", "latest") else None
-
-    async def get_lite_proton_pending(self) -> dict:
-        """Games waiting for Steam to list the Proton their toggle installed (it does after a restart):
-        {appid: "lite" | "latest"}."""
-        games = self._read_json_file(self._proton_lite_pending_file())
-        return {appid: kind for appid, value in games.items() if (kind := self._pending_kind(value))}
+    async def get_lite_proton_pending(self) -> list:
+        """Games waiting for Steam to list the Proton their toggle installed (it does after a restart)."""
+        return [appid for appid, value in self._read_json_file(self._proton_lite_pending_file()).items() if value]
 
     async def set_lite_proton_pending(self, appid, pending) -> dict:
-        """pending: "lite", "latest" (true means "lite"), or false to stop waiting."""
         try:
             path = self._proton_lite_pending_file()
             path.parent.mkdir(parents=True, exist_ok=True)
             games = self._read_json_file(path)
             if pending:
-                games[str(appid)] = self._pending_kind(pending) or "lite"
+                games[str(appid)] = True
             else:
                 games.pop(str(appid), None)
             self._write_json_file(path, games)

@@ -326,13 +326,13 @@ const setUpscalerOverlay = callable("set_upscaler_overlay");
 const patchAllGame = callable("patch_all_game");
 const unpatchAllGame = callable("unpatch_all_game");
 const getCachyosFsr4Status = callable("get_cachyos_fsr4_status");
-const prepareCachyosFsr4Lite = callable("prepare_cachyos_fsr4_lite");
-const installProtonLite = callable("install_proton_lite");
 const installProtonLatest = callable("install_proton_latest");
+// "" when Proton-CachyOS downloads that FSR 4 version itself, else the path of the plugin's copy.
+const getProtonFsr4Fallback = callable("get_proton_fsr4_fallback");
 const getProtonLiteProgress = callable("get_proton_lite_progress");
-// Every Lite Proton copy's internal name ends with this (up to 1.1.23 it also carried the release).
+// Up to 1.1.42 the Lite toggle had its own patched Proton; its copies' internal names end with this.
 const LITE_TOOL_SUFFIX = "-jedi-fsr4lite";
-// Proton-CachyOS Latest, the Proton-CachyOS FSR4 toggle's Proton (the newest release, not patched).
+// Proton-CachyOS Latest, the Proton FSR4 toggle's Proton (the newest release, not patched).
 const LATEST_TOOL_NAME = "proton-cachyos-jedi-latest";
 const LATEST_TOOL_LABEL = "Proton-CachyOS Latest";
 // A Proton the plugin installed: the game's own Proton is the one remembered before switching to it.
@@ -340,8 +340,8 @@ function isJediTool(name) {
     return (name || "").endsWith(LITE_TOOL_SUFFIX) || name === LATEST_TOOL_NAME;
 }
 const rememberCompatTool = callable("remember_compat_tool");
-const getLiteProtonPending = callable("get_lite_proton_pending");
-const setLiteProtonPending = callable("set_lite_proton_pending");
+const getProtonPending = callable("get_lite_proton_pending");
+const setProtonPending = callable("set_lite_proton_pending");
 const getLsfgStatus = callable("get_lsfg_status");
 const enableLsfg = callable("enable_lsfg");
 const disableLsfg = callable("disable_lsfg");
@@ -428,16 +428,28 @@ async function selectJediProton(appid, status, toolName, label) {
     if (!fromJedi)
         await rememberCompatTool(appid, status.tool_name || "");
     SteamClient.Apps.SpecifyCompatTool(parseInt(appid, 10), toolName);
-    return { ...status, supported: true, previous_tool: fromJedi ? status.previous_tool : status.tool_name || "", tool_name: toolName, tool_label: label, takes_dll_path: toolName === status.lite_tool_name };
-}
-function selectLiteProton(appid, status) {
-    return selectJediProton(appid, status, status?.lite_tool_name, status?.lite_proton);
+    return { ...status, supported: true, previous_tool: fromJedi ? status.previous_tool : status.tool_name || "", tool_name: toolName, tool_label: label };
 }
 function selectLatestProton(appid, status) {
     return selectJediProton(appid, status, status?.latest_tool_name, status?.latest_proton || LATEST_TOOL_LABEL);
 }
 function onLatestProton(status) {
     return !!status?.latest_tool_name && status.tool_name === status.latest_tool_name;
+}
+// The plugin's DLL for a choice whose version Proton-CachyOS can't download, or "" (the usual case).
+async function fsr4Fallback(choice) {
+    const { version } = FSR4_CHOICES[choice] || {};
+    if (!version)
+        return "";
+    const r = await getProtonFsr4Fallback(version);
+    if (r.status !== "success")
+        throw new Error(r.message || `FSR ${version} isn't available.`);
+    return r.path;
+}
+// The game's Proton can run this choice: 4.1.2's models need a release that takes PROTON_FSR4_MODEL, and
+// the releases that do are also the ones that take a DLL by path.
+function protonRunsChoice(status, choice, dll = "") {
+    return dll || FSR4_CHOICES[choice]?.model ? !!status?.model_tools?.includes(status.tool_name) : !!status?.supported;
 }
 // The game's Proton as Steam has it right now, or null for Steam's default. config.vdf can lag behind, and so
 // can appDetailsStore, so that one is only the fallback.
@@ -477,52 +489,46 @@ function withLiveCompatTool(status, live) {
         tool_name: live.name,
         tool_label: live.label,
         supported: isCachyosTool(live.name, live.label),
-        takes_dll_path: live.name === s.lite_tool_name || (live.name === s.tool_name && !!s.takes_dll_path),
     };
 }
-async function getLiteStatus(id) {
+async function getProtonStatus(id) {
     const [r, live] = await Promise.all([
         getCachyosFsr4Status(id).catch((e) => logError(`SteamGameCombinedSection -> cachyos status: ${String(e)}`).then(() => null)),
         liveCompatTool(parseInt(id, 10)),
     ]);
     return withLiveCompatTool(r, live);
 }
-// Steam lists a new Proton after a restart: this sets it for the games a toggle left waiting (Lite or
-// Proton-CachyOS FSR4). Steam may still be starting when the plugin loads, so it tries a few times.
-const LITE_PENDING_TRIES = 6;
-const LITE_PENDING_RETRY_MS = 5000;
-async function selectPendingLiteProton(attempt = 1) {
-    const selected = new Set();
+// Steam lists a new Proton after a restart: this sets it for the games the Proton FSR4 toggle left waiting.
+// Steam may still be starting when the plugin loads, so it tries a few times.
+const PENDING_TRIES = 6;
+const PENDING_RETRY_MS = 5000;
+async function selectPendingProton(attempt = 1) {
+    let selected = false;
     let waiting = false;
-    for (const [id, kind] of Object.entries(await getLiteProtonPending())) {
+    for (const id of await getProtonPending()) {
         const current = await getLaunchOptions(parseInt(id, 10)).catch(() => "");
-        const lite = kind !== "latest";
-        // Latest waits for FSR4 on without Lite (with Lite on, the game is on the Lite Proton).
-        const stillOn = lite ? !!fsr4LitePathIn(current) : hasLaunchEnv(current, FSR4_UPGRADE_ENV) && !fsr4LitePathIn(current);
-        if (!stillOn) {
+        if (!fsr4ChoiceIn(current)) {
             // The toggle was turned off, unless these are empty because Steam hasn't answered yet.
-            if (current || attempt >= LITE_PENDING_TRIES)
-                await setLiteProtonPending(id, false);
+            if (current || attempt >= PENDING_TRIES)
+                await setProtonPending(id, false);
             else
                 waiting = true;
             continue;
         }
-        const status = await getLiteStatus(id);
-        const ready = lite ? status.takes_dll_path : onLatestProton(status);
-        const done = ready ? status : await (lite ? selectLiteProton(id, status) : selectLatestProton(id, status));
-        if (done) {
-            await setLiteProtonPending(id, false);
-            if (!ready)
-                selected.add(lite ? "FSR 4.1.2 Lite Proton" : LATEST_TOOL_LABEL);
+        const status = await getProtonStatus(id);
+        const ready = onLatestProton(status);
+        if (ready || await selectLatestProton(id, status)) {
+            await setProtonPending(id, false);
+            selected = selected || !ready;
         }
         else {
             waiting = true;
         }
     }
-    if (selected.size)
-        toaster.toast({ title: PLUGIN_TITLE, body: `${[...selected].join(" and ")} set.` });
-    if (waiting && attempt < LITE_PENDING_TRIES)
-        setTimeout(() => void selectPendingLiteProton(attempt + 1).catch((e) => logError(`selectPendingLiteProton: ${String(e)}`)), LITE_PENDING_RETRY_MS);
+    if (selected)
+        toaster.toast({ title: PLUGIN_TITLE, body: `${LATEST_TOOL_LABEL} set.` });
+    if (waiting && attempt < PENDING_TRIES)
+        setTimeout(() => void selectPendingProton(attempt + 1).catch((e) => logError(`selectPendingProton: ${String(e)}`)), PENDING_RETRY_MS);
 }
 // Asks the user to check the game's Proton (ready: it's set), or to restart Steam so Steam lists it.
 function showProtonModal(status, label, ready) {
@@ -532,16 +538,23 @@ function showProtonModal(status, label, ready) {
     }
     DFL.showModal(window.SP_REACT.createElement(DFL.ConfirmModal, { strTitle: "Restart Steam", strDescription: `"${label}" installed. Restart Steam to finish.`, strOKButtonText: "Restart Steam", strCancelButtonText: "Later", onOK: () => SteamClient.User.StartRestart(false) }));
 }
-// With any other Proton the Lite DLL isn't loaded.
-function showLiteProtonModal(status) {
-    showProtonModal(status, status?.lite_proton, !!status?.takes_dll_path);
-}
-// Proton-CachyOS variables the toggles add as NAME=1.
 const FSR4_UPGRADE_ENV = "FSR4_UPGRADE";
 const FSR4_INDICATOR_ENV = "PROTON_FSR4_INDICATOR";
-// Set to the Lite DLL's absolute path: the plugin's patched Proton-CachyOS copies that file into the prefix
-// and turns FSR4_UPGRADE on itself, so the Lite toggle never touches FSR4_UPGRADE.
+// Which amdxcffx64.dll version Proton-CachyOS puts in the prefix (it also turns FSR4_UPGRADE on)...
 const PROTON_FSR4_UPGRADE_ENV = "PROTON_FSR4_UPGRADE";
+// ...and which of 4.1.2's models that DLL runs. Without it, a Steam Deck gets the full INT8 one.
+const PROTON_FSR4_MODEL_ENV = "PROTON_FSR4_MODEL";
+// What the Proton FSR4 toggle offers, in the dropdown's order.
+const FSR4_CHOICES = {
+    lite: { label: "FSR 4.1.2 Lite", version: "4.1.2", model: "int8_lite" },
+    // RDNA2's build of the full network: RDNA3's gives the same picture, and isn't faster on RDNA3 either.
+    full: { label: "FSR 4.1.2 Full", version: "4.1.2", model: "int8_rdna2" },
+    v411: { label: "FSR 4.1.1", version: "4.1.1", dll: "amdxcffx64_valve_2.3.0.2913.dll" },
+};
+const DEFAULT_FSR4_CHOICE = "lite";
+const FSR4_CHOICE_OPTIONS = Object.entries(FSR4_CHOICES).map(([data, { label }]) => ({ data, label }));
+// The plugin's DLLs, which PROTON_FSR4_UPGRADE gets by path when Proton-CachyOS can't download the version.
+// Up to 1.1.42 the Lite toggle always did that, without a model.
 const FSR4_LITE_DIR = "/fgmod-proton-fsr4/";
 // Adds/removes NAME=value while keeping the rest of the launch options.
 function withLaunchEnv(opts, name, enabled, value = "1") {
@@ -555,14 +568,41 @@ function withLaunchEnv(opts, name, enabled, value = "1") {
 function hasLaunchEnv(opts, name) {
     return new RegExp(`(^|\\s)${name}=1(\\s|$)`).test(opts || "");
 }
-// The Lite DLL path in PROTON_FSR4_UPGRADE, or "" when the launch options don't point at it.
-function fsr4LitePathIn(opts) {
-    const m = (opts || "").match(new RegExp(`(?:^|\\s)${PROTON_FSR4_UPGRADE_ENV}=(\\S+)`));
-    return m && m[1].includes(FSR4_LITE_DIR) ? m[1] : "";
+function launchEnvValue(opts, name) {
+    return (opts || "").match(new RegExp(`(?:^|\\s)${name}=(\\S+)`))?.[1] || "";
 }
-// PROTON_FSR4_UPGRADE=<Lite DLL>; "" removes it.
-function withProtonFsr4(opts, dll) {
-    return withLaunchEnv(opts, PROTON_FSR4_UPGRADE_ENV, !!dll, dll);
+// The plugin's DLL the launch options point at, or "".
+function fsr4DllIn(opts) {
+    const value = launchEnvValue(opts, PROTON_FSR4_UPGRADE_ENV);
+    return value.includes(FSR4_LITE_DIR) ? value : "";
+}
+// True for the launch options of the Lite toggle up to 1.1.42.
+function hasInjectedLite(opts) {
+    const dll = fsr4DllIn(opts);
+    return !!dll && !dll.endsWith(FSR4_CHOICES.v411.dll) && !launchEnvValue(opts, PROTON_FSR4_MODEL_ENV);
+}
+// The FSR4_CHOICES key the launch options have, or "" when Proton FSR4 is off (or set by hand to something else).
+function fsr4ChoiceIn(opts) {
+    if (hasInjectedLite(opts))
+        return "lite";
+    const dll = fsr4DllIn(opts);
+    const version = dll ? (dll.endsWith(FSR4_CHOICES.v411.dll) ? "4.1.1" : "4.1.2") : launchEnvValue(opts, PROTON_FSR4_UPGRADE_ENV);
+    const model = launchEnvValue(opts, PROTON_FSR4_MODEL_ENV);
+    // Proton-CachyOS FSR4's toggle up to 1.1.42: the full network, with the build Proton picks.
+    if (!version && !model)
+        return hasLaunchEnv(opts, FSR4_UPGRADE_ENV) ? "full" : "";
+    return Object.keys(FSR4_CHOICES).find((key) => FSR4_CHOICES[key].version === version && (FSR4_CHOICES[key].model || "") === model) || "";
+}
+// Sets an FSR4_CHOICES key; "" turns Proton FSR4 off. dll: the plugin's copy to use instead of Proton's download.
+function withFsr4Choice(opts, choice, dll = "") {
+    let next = opts;
+    // FSR4_MODEL is PROTON_FSR4_MODEL's other name and wins over it.
+    for (const name of [FSR4_UPGRADE_ENV, PROTON_FSR4_UPGRADE_ENV, PROTON_FSR4_MODEL_ENV, "FSR4_MODEL"])
+        next = withLaunchEnv(next, name, false);
+    const { version, model } = FSR4_CHOICES[choice] || {};
+    if (model)
+        next = withLaunchEnv(next, PROTON_FSR4_MODEL_ENV, true, model);
+    return version ? withLaunchEnv(next, PROTON_FSR4_UPGRADE_ENV, true, dll || version) : next;
 }
 // What the game's HelixSR folder and helixsr.log say (helixsr.log appears once OptiScaler loads HelixSR).
 function HelixSRGameStatus({ info }) {
@@ -765,21 +805,16 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
     const [status, setStatus] = SP_REACT.useState(null);
     const [busy, setBusy] = SP_REACT.useState(false);
     const [notice, say] = useNotice();
-    // The Advanced Proton-CachyOS toggles answer below themselves.
-    const [protonNotice, sayProton] = useNotice();
-    // Which toggle started the Proton download, so its progress box shows under it.
-    const [protonJob, setProtonJob] = SP_REACT.useState("lite");
     const [cachyos, setCachyos] = SP_REACT.useState(null);
-    const [fsr4Upgrade, setFsr4Upgrade] = SP_REACT.useState(false);
+    const [fsr4Choice, setFsr4Choice] = SP_REACT.useState("");
     const [fsr4Indicator, setFsr4Indicator] = SP_REACT.useState(false);
-    const [fsr4LitePath, setFsr4LitePath] = SP_REACT.useState("");
     const [liteRunning, setLiteRunning] = SP_REACT.useState(false);
     const [liteProgress, setLiteProgress] = SP_REACT.useState(null);
     const liteBoxVisible = liteRunning || Boolean(liteProgress?.active);
-    // Lite waiting for the Lite Proton, or FSR4 (without Lite) waiting for Proton-CachyOS Latest.
-    const liteNeedsRestart = !!cachyos && !!fsr4LitePath && !cachyos.takes_dll_path && !!cachyos.lite_tool_name;
-    const latestNeedsRestart = !!cachyos && !fsr4LitePath && fsr4Upgrade && !!cachyos.latest_tool_name
-        && !onLatestProton(cachyos) && cachyos.pending === "latest";
+    // Proton-CachyOS Latest is installed but Steam doesn't list it yet: it needs a restart.
+    const protonNeedsRestart = !!fsr4Choice && !!cachyos?.pending && !!cachyos.latest_tool_name && !onLatestProton(cachyos);
+    // The game's Proton can't run the choice (an old copy, or another Proton picked in Steam).
+    const protonOutdated = !!fsr4Choice && cachyos?.status === "success" && !protonNeedsRestart && !protonRunsChoice(cachyos, fsr4Choice);
     const refreshLiteProgress = async () => {
         try {
             setLiteProgress(await getProtonLiteProgress());
@@ -896,111 +931,35 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
     };
     const loadCachyos = async (id) => {
         try {
-            let [r, current] = await Promise.all([getLiteStatus(id), getLaunchOptions(parseInt(id, 10)).catch(() => "")]);
+            let [r, current] = await Promise.all([getProtonStatus(id), getLaunchOptions(parseInt(id, 10)).catch(() => "")]);
             if (pickedGame.current !== id)
                 return;
-            const litePath = fsr4LitePathIn(current);
-            // Up to 1.1.22 the Lite toggle also added FSR4_UPGRADE=1, which turned the FSR4 toggle on with it.
-            if (litePath && hasLaunchEnv(current, FSR4_UPGRADE_ENV)) {
-                current = withLaunchEnv(current, FSR4_UPGRADE_ENV, false);
-                SteamClient.Apps.SetAppLaunchOptions(parseInt(id, 10), current);
-            }
+            const choice = fsr4ChoiceIn(current);
             // The toggles show first, so nothing below can hide them.
             setCachyos(r);
-            setFsr4Upgrade(hasLaunchEnv(current, FSR4_UPGRADE_ENV));
+            setFsr4Choice(choice);
             setFsr4Indicator(hasLaunchEnv(current, FSR4_INDICATOR_ENV));
-            setFsr4LitePath(litePath);
-            // Lite on but the game isn't on the Lite Proton yet: switch it once Steam lists it (after a restart).
-            if (litePath && !r.takes_dll_path) {
-                const selected = await selectLiteProton(id, r);
-                if (selected && pickedGame.current === id) {
-                    setCachyos(selected);
-                    showLiteProtonModal(selected);
-                }
+            // Proton-CachyOS has the DLL the Lite toggle used to inject, and only runs its Lite model when told to.
+            if (hasInjectedLite(current)) {
+                const dll = await fsr4Fallback(choice);
+                current = await getLaunchOptions(parseInt(id, 10));
+                if (hasInjectedLite(current))
+                    SteamClient.Apps.SetAppLaunchOptions(parseInt(id, 10), withFsr4Choice(current, choice, dll));
             }
-            // The same for Proton-CachyOS FSR4 (without Lite) and Proton-CachyOS Latest.
-            if (!litePath && hasLaunchEnv(current, FSR4_UPGRADE_ENV) && r.latest_tool_name && !onLatestProton(r)) {
+            // Waiting for a restart, or on a Proton that can't run the choice: on to Latest once Steam lists it.
+            if (choice && r.latest_tool_name && !onLatestProton(r) && (r.pending || !protonRunsChoice(r, choice))) {
                 const selected = await selectLatestProton(id, r);
-                if (selected && pickedGame.current === id) {
-                    setCachyos(selected);
-                    showProtonModal(selected, selected.tool_label, true);
+                if (selected) {
+                    await setProtonPending(id, false);
+                    if (pickedGame.current === id) {
+                        setCachyos({ ...selected, pending: false });
+                        showProtonModal(selected, selected.tool_label, true);
+                    }
                 }
             }
         }
         catch (e) {
             await logError(`SteamGameCombinedSection -> cachyos: ${String(e)}`);
-        }
-    };
-    const applyProtonFsr4 = async (dll) => {
-        const current = await getLaunchOptions(parseInt(appid, 10));
-        const next = withProtonFsr4(current, dll);
-        SteamClient.Apps.SetAppLaunchOptions(parseInt(appid, 10), next);
-        setFsr4LitePath(dll);
-        return next;
-    };
-    // On: the game on a Proton-CachyOS that takes the Lite DLL (the plugin's patched copy, installed only when
-    // missing) and PROTON_FSR4_UPGRADE=<Lite DLL> in its launch options. FSR4 and the watermark stay their own
-    // toggles. Off: the variable goes and the game's previous Proton comes back.
-    const handleFsr4LiteToggle = async (enabled) => {
-        if (!appid)
-            return;
-        try {
-            setBusy(true);
-            if (!enabled) {
-                await applyProtonFsr4("");
-                await setLiteProtonPending(appid, false);
-                // Proton-CachyOS FSR4 still on: the game goes to Proton-CachyOS Latest instead.
-                if (fsr4Upgrade) {
-                    setProtonJob("lite");
-                    setLiteRunning(true);
-                    const latest = await switchToLatestProton();
-                    say.ok(latest.note || "FSR 4.1.2 Lite off. Proton-CachyOS Latest set.");
-                    if (!latest.ready)
-                        showProtonModal(latest.status, latest.label, false);
-                    return;
-                }
-                say.ok("FSR 4.1.2 Lite off.");
-                if (cachyos?.lite_tool_name && (cachyos.tool_name || "").endsWith(LITE_TOOL_SUFFIX) && cachyos.previous_tool !== null && cachyos.previous_tool !== undefined) {
-                    SteamClient.Apps.SpecifyCompatTool(parseInt(appid, 10), cachyos.previous_tool);
-                    setCachyos({ ...cachyos, supported: isCachyosTool(cachyos.previous_tool, ""), tool_name: cachyos.previous_tool, tool_label: cachyos.previous_tool || "Steam default", takes_dll_path: false });
-                }
-                return;
-            }
-            setProtonJob("lite");
-            setLiteRunning(true);
-            say.clear();
-            const r = await prepareCachyosFsr4Lite();
-            if (r.status !== "success" || !r.path) {
-                say.fail(r.message || "Could not prepare the FSR 4.1.2 Lite DLL.");
-                return;
-            }
-            // Always checks Proton-CachyOS's newest release: a newer one replaces the Lite copy (same name, so
-            // games keep it); otherwise the copy already there is reused.
-            const inst = await installProtonLite();
-            if (inst.status !== "success") {
-                say.fail(inst.message || "Could not install the Lite Proton.");
-                return;
-            }
-            let status = await getLiteStatus(appid);
-            if (!status.takes_dll_path) {
-                status = (await selectLiteProton(appid, status)) || status;
-                if (!status.takes_dll_path)
-                    await setLiteProtonPending(appid, true);
-            }
-            await applyProtonFsr4(r.path);
-            setCachyos(status);
-            const note = inst.message || (inst.updated ? `Lite Proton updated: ${inst.tool_label}.` : "");
-            say.ok(note || (status.takes_dll_path ? "FSR 4.1.2 Lite on." : "Lite Proton installed. Restart Steam to finish."));
-            showLiteProtonModal(status);
-        }
-        catch (e) {
-            say.fail(String(e));
-            await logError(`SteamGameCombinedSection -> fsr4Lite: ${String(e)}`);
-        }
-        finally {
-            await refreshLiteProgress();
-            setLiteRunning(false);
-            setBusy(false);
         }
     };
     // Proton-CachyOS Latest for the game: installed or updated only when the newest release is newer than the
@@ -1009,59 +968,57 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
         const inst = await installProtonLatest();
         if (inst.status !== "success")
             throw new Error(inst.message || "Could not install Proton-CachyOS Latest.");
-        let status = await getLiteStatus(appid);
-        if (!onLatestProton(status)) {
+        let status = await getProtonStatus(appid);
+        if (!onLatestProton(status))
             status = (await selectLatestProton(appid, status)) || status;
-            if (!onLatestProton(status)) {
-                await setLiteProtonPending(appid, "latest");
-                status = { ...status, pending: "latest" };
-            }
-        }
+        const ready = onLatestProton(status);
+        await setProtonPending(appid, !ready);
+        status = { ...status, pending: !ready };
         setCachyos(status);
         const label = status.latest_proton || LATEST_TOOL_LABEL;
         const note = inst.message || (inst.updated ? `${label} updated to ${inst.release}.` : "");
-        return { status, label, ready: onLatestProton(status), note };
+        return { status, label, ready, note };
     };
-    // On: FSR4_UPGRADE=1 and the game on Proton-CachyOS Latest. With Lite on, the game stays on the Lite Proton
-    // (the same newest release, patched). Off: the variable goes and, if the game is on Proton-CachyOS Latest,
-    // its previous Proton comes back.
-    const handleFsr4Toggle = async (enabled) => {
+    const applyFsr4Choice = async (choice, dll = "") => {
+        const id = parseInt(appid, 10);
+        SteamClient.Apps.SetAppLaunchOptions(id, withFsr4Choice(await getLaunchOptions(id), choice, dll));
+        setFsr4Choice(choice);
+    };
+    // A choice: the game on Proton-CachyOS Latest and the FSR version and model in its launch options. Picking
+    // another one later only changes the launch options, unless the Proton can't run it.
+    // "": the variables go and the game's previous Proton comes back.
+    const handleFsr4Choice = async (choice) => {
         if (!appid)
             return;
-        const id = parseInt(appid, 10);
         try {
             setBusy(true);
-            const current = await getLaunchOptions(id);
-            if (!enabled) {
-                SteamClient.Apps.SetAppLaunchOptions(id, withLaunchEnv(current, FSR4_UPGRADE_ENV, false));
-                setFsr4Upgrade(false);
-                if (!fsr4LitePath) {
-                    await setLiteProtonPending(appid, false);
-                    if (onLatestProton(cachyos) && cachyos.previous_tool !== null && cachyos.previous_tool !== undefined) {
-                        SteamClient.Apps.SpecifyCompatTool(id, cachyos.previous_tool);
-                        setCachyos({ ...cachyos, supported: isCachyosTool(cachyos.previous_tool, ""), tool_name: cachyos.previous_tool, tool_label: cachyos.previous_tool || "Steam default", takes_dll_path: false });
-                    }
+            say.clear();
+            if (!choice) {
+                await applyFsr4Choice("");
+                await setProtonPending(appid, false);
+                if (isJediTool(cachyos?.tool_name) && typeof cachyos.previous_tool === "string") {
+                    const previous = cachyos.previous_tool;
+                    SteamClient.Apps.SpecifyCompatTool(parseInt(appid, 10), previous);
+                    setCachyos({ ...cachyos, pending: false, supported: isCachyosTool(previous, ""), tool_name: previous, tool_label: previous || "Steam default" });
                 }
-                sayProton.ok("Proton-CachyOS FSR4 off.");
+                say.ok("Proton FSR4 off.");
                 return;
             }
-            if (fsr4LitePath) {
-                SteamClient.Apps.SetAppLaunchOptions(id, withLaunchEnv(current, FSR4_UPGRADE_ENV, true));
-                setFsr4Upgrade(true);
-                sayProton.ok("Proton-CachyOS FSR4 on (Lite Proton).");
+            const { label } = FSR4_CHOICES[choice];
+            const dll = await fsr4Fallback(choice);
+            if (fsr4Choice && (protonNeedsRestart || protonRunsChoice(cachyos, choice, dll))) {
+                await applyFsr4Choice(choice, dll);
+                say.ok(`${label} set. Restart the game.`);
                 return;
             }
-            setProtonJob("latest");
             setLiteRunning(true);
-            sayProton.clear();
-            const latest = await switchToLatestProton();
-            SteamClient.Apps.SetAppLaunchOptions(id, withLaunchEnv(await getLaunchOptions(id), FSR4_UPGRADE_ENV, true));
-            setFsr4Upgrade(true);
-            sayProton.ok(latest.note || (latest.ready ? "Proton-CachyOS FSR4 on." : `${latest.label} installed. Restart Steam to finish.`));
-            showProtonModal(latest.status, latest.label, latest.ready);
+            const proton = await switchToLatestProton();
+            await applyFsr4Choice(choice, dll);
+            say.ok(proton.note || (proton.ready ? `${label} set.` : `${proton.label} installed. Restart Steam to finish.`));
+            showProtonModal(proton.status, proton.label, proton.ready);
         }
         catch (e) {
-            sayProton.fail(String(e));
+            say.fail(String(e));
             await logError(`SteamGameCombinedSection -> fsr4: ${String(e)}`);
         }
         finally {
@@ -1070,18 +1027,18 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
             setBusy(false);
         }
     };
-    const handleLaunchEnvToggle = async (name, enabled, setChecked, value = "1") => {
+    const handleFsrIndicatorToggle = async (enabled) => {
         if (!appid)
             return;
         try {
             const current = await getLaunchOptions(parseInt(appid, 10));
-            SteamClient.Apps.SetAppLaunchOptions(parseInt(appid, 10), withLaunchEnv(current, name, enabled, value));
-            setChecked(enabled);
-            sayProton.ok(`${name === FSR4_INDICATOR_ENV ? "FSR watermark" : "Proton-CachyOS FSR4"} ${enabled ? "on" : "off"}.`);
+            SteamClient.Apps.SetAppLaunchOptions(parseInt(appid, 10), withLaunchEnv(current, FSR4_INDICATOR_ENV, enabled));
+            setFsr4Indicator(enabled);
+            say.ok(`FSR watermark ${enabled ? "on" : "off"}.`);
         }
         catch (e) {
-            sayProton.fail(String(e));
-            await logError(`SteamGameCombinedSection -> ${name}: ${String(e)}`);
+            say.fail(String(e));
+            await logError(`SteamGameCombinedSection -> ${FSR4_INDICATOR_ENV}: ${String(e)}`);
         }
     };
     // OptiScaler's FPS overlay with the input and the upscaler it runs, e.g. "DLSS -> FSR 4", in the game's OptiScaler.ini.
@@ -1121,14 +1078,12 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
         pickedGame.current = id;
         setAppid(id);
         say.clear();
-        sayProton.clear();
         // Nothing from the previous game stays on screen while this one loads.
         setStatus(null);
         setCachyos(null);
         setLsfg(null);
-        setFsr4Upgrade(false);
+        setFsr4Choice("");
         setFsr4Indicator(false);
-        setFsr4LitePath("");
         void loadStatus(id);
         void loadCachyos(id);
         void loadLsfg(id);
@@ -1158,10 +1113,8 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
             const current = await getLaunchOptions(parseInt(appid, 10));
             const r = await patchAllGame(appid, fsr4Variant, addon, current);
             if (r.status === "success") {
-                if (r.launch_options && fsr4Upgrade)
-                    r.launch_options = withLaunchEnv(r.launch_options, FSR4_UPGRADE_ENV, true);
-                if (r.launch_options && fsr4LitePath)
-                    r.launch_options = withProtonFsr4(r.launch_options, fsr4LitePath);
+                if (r.launch_options && fsr4Choice)
+                    r.launch_options = withFsr4Choice(r.launch_options, fsr4Choice, fsr4DllIn(current));
                 if (r.launch_options && fsr4Indicator)
                     r.launch_options = withLaunchEnv(r.launch_options, FSR4_INDICATOR_ENV, true);
                 if (r.launch_options)
@@ -1232,12 +1185,18 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
         appid && lsfg && makoUpdate && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
             window.SP_REACT.createElement(DFL.ButtonItem, { layout: "below", description: makoUpdate.installed_version ? `v${makoUpdate.installed_version} installed.` : undefined, disabled: busy, onClick: () => void handleMakoUpdate() }, `Update MAKO Renderer to v${makoUpdate.latest_version}`))),
         appid && (window.SP_REACT.createElement(window.SP_REACT.Fragment, null,
-            // Lite brings its own Proton, so it shows for every game.
+            // It brings its own Proton, so it shows for every game.
             window.SP_REACT.createElement(DFL.PanelSectionRow, null,
-                window.SP_REACT.createElement(DFL.ToggleField, { label: "Proton FSR4 → 4.1.2 Lite", description: "Downloads latest Proton-CachyOS and injects FSR 4.1.2 Lite into it.", checked: !!fsr4LitePath, disabled: busy || !cachyos, onChange: (v) => void handleFsr4LiteToggle(v) })),
-            liteBoxVisible && protonJob !== "latest" && window.SP_REACT.createElement(LiteProgressBox, { progress: liteProgress }),
-            // The Lite Proton is installed but Steam doesn't list it yet: it needs a restart.
-            liteNeedsRestart && window.SP_REACT.createElement(RestartSteamRows, { busy: busy }),
+                window.SP_REACT.createElement(DFL.ToggleField, { label: "Proton FSR4", description: "FSR 3.1 games run FSR 4, without OptiScaler. Downloads the latest Proton-CachyOS.", checked: !!fsr4Choice, disabled: busy || !cachyos, onChange: (v) => void handleFsr4Choice(v ? DEFAULT_FSR4_CHOICE : "") })),
+            fsr4Choice && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
+                window.SP_REACT.createElement(DFL.DropdownItem, { label: "FSR version", rgOptions: FSR4_CHOICE_OPTIONS, selectedOption: fsr4Choice, disabled: busy, onChange: (o) => void handleFsr4Choice(o.data) }))),
+            liteBoxVisible && window.SP_REACT.createElement(LiteProgressBox, { progress: liteProgress }),
+            protonNeedsRestart && window.SP_REACT.createElement(RestartSteamRows, { busy: busy }),
+            protonOutdated && !busy && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
+                window.SP_REACT.createElement(DFL.ButtonItem, { layout: "below", description: `The game's Proton can't run ${FSR4_CHOICES[fsr4Choice].label}.`, onClick: () => void handleFsr4Choice(fsr4Choice) }, `Switch to ${LATEST_TOOL_LABEL}`))),
+            // Proton-CachyOS's own watermark, so only for games on it (or with Proton FSR4 on).
+            (cachyos?.supported || fsr4Choice || fsr4Indicator) && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
+                window.SP_REACT.createElement(DFL.ToggleField, { label: "Show active FSR in game", description: "Proton-CachyOS's watermark, top left: FSR4L-i8 is 4.1.2 Lite, FSR4-i8-2 is 4.1.2 Full, FSR4-i8 is 4.1.1. Restart the game.", checked: fsr4Indicator, disabled: busy, onChange: (v) => void handleFsrIndicatorToggle(v) }))),
             status?.optiscaler_patched && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
                 window.SP_REACT.createElement(DFL.ToggleField, { label: "Show upscaler in game", description: "OptiScaler's FPS overlay names the upscaler it runs. Close the game first.", checked: !!status.upscaler_overlay, disabled: busy, onChange: (v) => void handleOverlayToggle(v) }))),
             window.SP_REACT.createElement(HelixSRPanel, null),
@@ -1251,16 +1210,6 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
         window.SP_REACT.createElement(DFL.PanelSectionRow, null,
             window.SP_REACT.createElement("div", { style: { fontSize: "0.8em", color: COLORS.ok } }, "In-game: press HOME for the ReShade overlay or INSERT for OptiScaler."))),
         advancedToggle,
-        // Advanced: Proton-CachyOS's own FSR4 (no OptiScaler) and AMD's watermark, for the game picked above.
-        advanced && appid && (window.SP_REACT.createElement(DFL.PanelSection, { title: "Proton-CachyOS" },
-            window.SP_REACT.createElement(DFL.PanelSectionRow, null,
-                window.SP_REACT.createElement(DFL.ToggleField, { label: "Proton-CachyOS FSR4", description: "Downloads latest Proton-CachyOS, enables its built-in FSR4.", checked: fsr4Upgrade, disabled: busy || !cachyos, onChange: (v) => void handleFsr4Toggle(v) })),
-            liteBoxVisible && protonJob === "latest" && window.SP_REACT.createElement(LiteProgressBox, { progress: liteProgress }),
-            // Proton-CachyOS Latest is installed but Steam doesn't list it yet: it needs a restart.
-            latestNeedsRestart && window.SP_REACT.createElement(RestartSteamRows, { busy: busy }),
-            (cachyos?.supported || fsr4LitePath || fsr4Upgrade || fsr4Indicator) && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
-                window.SP_REACT.createElement(DFL.ToggleField, { label: "Show FSR watermark", description: "Shows which FSR runs, top left.", checked: fsr4Indicator, disabled: busy, onChange: (v) => void handleLaunchEnvToggle(FSR4_INDICATOR_ENV, v, setFsr4Indicator) }))),
-            window.SP_REACT.createElement(NoticeRow, { notice: protonNotice }))),
         advanced && advancedSections));
 }
 // A toggle's Proton is installed but Steam lists new Protons only after a restart.
@@ -2019,7 +1968,7 @@ function MainContent() {
         window.SP_REACT.createElement(PluginUpdateSection, { advanced: advanced })));
 }
 var index = definePlugin(() => {
-    void selectPendingLiteProton().catch((e) => logError(`selectPendingLiteProton: ${String(e)}`));
+    void selectPendingProton().catch((e) => logError(`selectPendingProton: ${String(e)}`));
     return {
         name: PLUGIN_TITLE,
         titleView: window.SP_REACT.createElement("div", null, PLUGIN_TITLE),

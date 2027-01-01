@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.43
+
+### Changed
+- **Proton FSR4** replaces **Proton FSR4 → 4.1.2 Lite** and **Proton-CachyOS FSR4**. Turned on, it shows a list to pick the FSR version: 4.1.2 Lite (default), 4.1.2 Full or 4.1.1. It uses Proton-CachyOS Latest as it comes: that release already downloads the DLL the Lite toggle injected, so there is no patched Proton anymore. The plugin's own copy of the DLL is only a fallback, for when Proton-CachyOS can't download the picked version.
+- Games with the old toggles on move to the new one when picked in the panel. If a game's Proton is too old to run the picked version, a button switches it to Proton-CachyOS Latest.
+- **Show FSR watermark** is now **Show active FSR in game** and sits right below **Proton FSR4**, out of **Advanced controls**.
+
+### Fixed
+- The Lite toggle didn't pick the Lite model: without `PROTON_FSR4_MODEL`, Proton-CachyOS reports an RDNA3 GPU and FSR 4.1.2 runs its full INT8 network.
+
 ## 1.1.42
 
 ### Added
