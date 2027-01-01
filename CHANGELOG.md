@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.42
+
+### Added
+- ReShade updates itself. When the plugin loads and every 6 hours, it checks reshade.me and a newer release replaces ReShade's DLLs; patched games get it on their next launch. Shaders, presets, `ReShade.ini` and the add-on choice stay as they are. With no network it tries again every 10 minutes.
+
+### Fixed
+- Installing ReShade and checking for its updates failed since 1.1.29, also in **Patch All** when ReShade wasn't installed yet.
+
 ## 1.1.41
 
 ### Added

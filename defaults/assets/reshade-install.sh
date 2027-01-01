@@ -16,6 +16,8 @@ RESHADE_DOWNLOAD_URL=${RESHADE_DOWNLOAD_URL:-""}
 RESHADE_ADDON_SUPPORT=${RESHADE_ADDON_SUPPORT:-0}
 AUTOHDR_ENABLED=${AUTOHDR_ENABLED:-0}
 SELECTED_SHADERS=${SELECTED_SHADERS:-"all"}
+# 1 = replace only ReShade's own files (auto-update): shaders, ini and AutoHDR stay as they are
+RESHADE_ENGINE_ONLY=${RESHADE_ENGINE_ONLY:-0}
 
 # Get the correct path to the bin directory - check both possible locations
 SCRIPT_DIR="$(dirname "$(realpath "$0")")"
@@ -386,6 +388,13 @@ setup_reshade() {
 
     rm -f "./ReShade_Setup.exe"
 
+    # Keep the installed version when the download isn't a complete ReShade
+    if [[ ! -s "./ReShade64.dll" || ! -s "./ReShade32.dll" ]]; then
+        log_message "Error: the downloaded installer has no ReShade DLLs"
+        removeTempDir
+        exit 1
+    fi
+
     local staging_dir="$RESHADE_PATH/.staging_${RESHADE_RESOLVED_VERSION}"
     local target_dir="$RESHADE_PATH/$RESHADE_RESOLVED_VERSION"
     rm -rf "$staging_dir"
@@ -489,6 +498,11 @@ main() {
     
     # Set up ReShade
     setup_reshade $RESHADE_ADDON_SUPPORT
+
+    if [[ $RESHADE_ENGINE_ONLY -eq 1 ]]; then
+        echo "ReShade updated to $RESHADE_RESOLVED_VERSION"
+        return
+    fi
     
     # Set up other components
     setup_d3dcompiler "32"

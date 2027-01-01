@@ -99,7 +99,7 @@ At runtime both mods hook the DXGI swap‑chain — ReShade for post‑processin
 
 **ReShade**
 - ReShade **with add‑on support** (toggle) and optional **AutoHDR** (OLED‑oriented).
-- Downloads ReShade from reshade.me with an **installed vs. latest** version widget. Patched games link to it, so `~/.local/share/reshade` stays when the plugin is uninstalled: delete it by hand if you no longer want it.
+- Downloads ReShade from reshade.me with an **installed vs. latest** version widget, and **updates itself**: when the plugin loads and every 6 hours, a newer release replaces ReShade's DLLs for every patched game, from its next launch. Shaders, presets, `ReShade.ini` and the add-on choice stay as they are. Patched games link to it, so `~/.local/share/reshade` stays when the plugin is uninstalled: delete it by hand if you no longer want it.
 - Shader pack selection (AstrayFX, MartyMcFly, prod80, SweetFX, RetroArch…).
 - Per‑game patch/unpatch, with the API auto‑detected.
 

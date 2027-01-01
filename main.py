@@ -2875,6 +2875,46 @@ class _ReShadeMixin:
 
         raise RuntimeError(process.stderr.strip() or f"curl failed for {base_url}")
 
+    def _extract_reshade_release_candidates(self, html: str, base_url: str, with_addon: bool) -> dict:
+        candidates_by_version = {}
+        link_pattern = re.compile(
+            r"(?:https?://[^\"'\\s>]+)?/downloads/ReShade_Setup_([0-9][0-9.]*[0-9])(_Addon)?\.exe",
+            re.IGNORECASE
+        )
+        text_patterns = (
+            re.compile(r"Version\s+([0-9][0-9.]*[0-9])\s+was\s+released", re.IGNORECASE),
+            re.compile(r"Download\s+ReShade\s+([0-9][0-9.]*[0-9])(?:\s+with\s+full\s+add-on\s+support)?", re.IGNORECASE)
+        )
+
+        for version, addon_suffix in link_pattern.findall(html):
+            is_addon_release = bool(addon_suffix)
+            if is_addon_release != with_addon:
+                continue
+
+            download_path = f"/downloads/ReShade_Setup_{version}{addon_suffix}.exe"
+            candidates_by_version[version] = {
+                "version": version,
+                "download_url": urljoin(base_url, download_path)
+            }
+
+        if candidates_by_version:
+            return candidates_by_version
+
+        for pattern in text_patterns:
+            matches = pattern.findall(html)
+            if not matches:
+                continue
+
+            for version in matches:
+                download_suffix = "_Addon" if with_addon else ""
+                download_path = f"/downloads/ReShade_Setup_{version}{download_suffix}.exe"
+                candidates_by_version[version] = {
+                    "version": version,
+                    "download_url": urljoin(base_url, download_path)
+                }
+
+        return candidates_by_version
+
     def _resolve_latest_reshade_release(self, with_addon: bool) -> dict:
         cache_key = "addon" if with_addon else "standard"
         cached_release = self.reshade_release_cache.get(cache_key)
@@ -3089,6 +3129,69 @@ class _ReShadeMixin:
         except Exception as e:
             decky.logger.error(f"Install error: {str(e)}")
             return {"status": "error", "message": str(e)}
+
+    # ── ReShade auto-update: the newest release replaces the installed one in the background ──
+    RESHADE_UPDATE_INTERVAL = 6 * 3600
+    RESHADE_UPDATE_RETRY = 10 * 60
+
+    async def _reshade_auto_update_loop(self) -> None:
+        while True:
+            try:
+                await self._reshade_auto_update()
+                delay = self.RESHADE_UPDATE_INTERVAL
+            except Exception as exc:
+                # Often just no network yet, right after boot.
+                decky.logger.warning(f"ReShade auto-update failed, trying again later: {exc}")
+                delay = self.RESHADE_UPDATE_RETRY
+            await asyncio.sleep(delay)
+
+    async def _reshade_auto_update(self) -> None:
+        installed = self._read_installed_reshade_version_info()
+        if not installed["exists"]:
+            return
+        # Off the event loop and before taking the worker lock, so a slow network holds nothing up.
+        latest = await asyncio.to_thread(self._resolve_latest_reshade_release, installed["addon"])
+        if self._is_update_available(installed["version"], latest["version"]):
+            await self._update_reshade_engine()
+
+    @_worker
+    async def _update_reshade_engine(self) -> None:
+        """Replaces only ReShade's own files. Patched games link to reshade/latest, so they all get it on their
+        next launch; shaders, presets, ReShade.ini and the add-on choice stay as they are."""
+        # Read again: an install from the panel may have run while this waited for its turn.
+        installed = self._read_installed_reshade_version_info()
+        if not installed["exists"]:
+            return
+        latest = self._resolve_latest_reshade_release(installed["addon"])
+        if not self._is_update_available(installed["version"], latest["version"]):
+            return
+
+        assets_dir = self._get_assets_dir()
+        process = subprocess.run(
+            ["/bin/bash", str(assets_dir / "reshade-install.sh")],
+            cwd=str(assets_dir),
+            env={
+                **os.environ,
+                **self.environment,
+                "LD_LIBRARY_PATH": "",
+                "RESHADE_ENGINE_ONLY": "1",
+                "RESHADE_ADDON_SUPPORT": "1" if installed["addon"] else "0",
+                "RESHADE_RESOLVED_VERSION": latest["version"],
+                "RESHADE_DOWNLOAD_URL": latest["download_url"],
+            },
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        if process.returncode != 0:
+            raise RuntimeError((process.stderr or process.stdout).strip()[-500:])
+
+        config = (await self.load_installed_configuration()).get("config")
+        if config:
+            await self.save_installed_configuration(
+                installed["addon"], latest["version"], config.get("with_autohdr", False), config.get("selected_shaders")
+            )
+        decky.logger.info(f"ReShade updated {installed['version']} -> {latest['version']}")
 
     def _resolve_steam_reshade_target(self, appid: str) -> tuple[str, str]:
         game_info = self._game_record(str(appid))
@@ -4568,9 +4671,13 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
             await asyncio.to_thread(self._lsfg_on_load)
         except Exception as exc:
             decky.logger.error(f"[LSFG] load failed: {exc}")
+        self._reshade_update_task = asyncio.get_running_loop().create_task(self._reshade_auto_update_loop())
         decky.logger.info("Jedi ReFrameShade4All loaded")
 
     async def _unload(self):
+        task = getattr(self, "_reshade_update_task", None)
+        if task:
+            task.cancel()
         decky.logger.info("Jedi ReFrameShade4All unloaded")
 
     async def _uninstall(self):
