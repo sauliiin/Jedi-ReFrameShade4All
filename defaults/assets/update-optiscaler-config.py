@@ -57,26 +57,26 @@ def update_optiscaler_config(file_path):
 
             # Try exact section match first
             if config.has_section(section_from_env) and config.has_option(section_from_env, key):
-                env_updates.append(('section_key', section_from_env, key, env_value, env_name))
+                env_updates.append((section_from_env, key, env_value, env_name))
                 continue
 
             # Try section match with normalized section names
             if section_from_env in section_normalized_to_actual:
                 actual_section = section_normalized_to_actual[section_from_env]
                 if config.has_option(actual_section, key):
-                    env_updates.append(('section_key', actual_section, key, env_value, env_name))
+                    env_updates.append((actual_section, key, env_value, env_name))
                     continue
 
         # Try Key format (only if key appears exactly once across all sections)
         if env_name in key_occurrences and key_occurrences[env_name] == 1:
             section = key_to_sections[env_name][0]
-            env_updates.append(('key', section, env_name, env_value, env_name))
+            env_updates.append((section, env_name, env_value, env_name))
 
     print(f"Found {len(env_updates)} updates to apply")
     for entry in env_updates:
         print(f"> {entry}")
 
-    for update_type, section_target, key_target, env_value, env_name in env_updates:
+    for section_target, key_target, env_value, env_name in env_updates:
         found_section = False
 
         # Regex to match [Section] and Key=Value (case-sensitive)

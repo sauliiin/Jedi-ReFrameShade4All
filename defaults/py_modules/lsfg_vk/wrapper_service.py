@@ -358,35 +358,6 @@ class WrapperService(BaseService):
                 "wrapper_owned": False,
             }
 
-    def list_apps(self) -> Dict[str, Any]:
-        try:
-            with self._lock:
-                document, _, _ = self._read_document()
-                self._assert_wrapper_owned_or_absent()
-                apps = [
-                    {
-                        "appid": appid,
-                        "non_steam": entry.get("non_steam", False),
-                        "command_token_added": entry.get("command_token_added", False),
-                    }
-                    for appid, entry in document["apps"].items()
-                ]
-                return {
-                    "success": True,
-                    "message": "",
-                    "error": None,
-                    "apps": apps,
-                    "wrapper_path": self.WRAPPER_TOKEN,
-                }
-        except Exception as error:
-            return {
-                "success": False,
-                "message": "",
-                "error": str(error),
-                "apps": [],
-                "wrapper_path": self.WRAPPER_TOKEN,
-            }
-
     def neutralize(self) -> Dict[str, Any]:
         """Leave an owned passthrough wrapper for Decky-level uninstall.
 

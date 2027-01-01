@@ -88,7 +88,6 @@ At runtime both mods hook the DXGI swap‑chain — ReShade for post‑processin
   - **FSR 4.0.2c** — the bundled INT8 4.0.2c upscaler, in `custom/FSR 4.0.2c/ffx/`.
   - **HLX FSR 4** (experimental, when HelixSR 3.2+ is installed) — HelixSR's own pipeline for AMD's FSR 4.1.2 Lite network, built in HelixSR's zip, in `custom/HLX FSR 4/ffx/` (DX12) and `ffx_vk/` (Vulkan), with AMD's FSR SDK 2.4.0 upscaler next to it as its fallback. A HelixSR release installed before 1.1.36 has only the DX12 DLL: update HelixSR to get the fallback and the Vulkan DLL.
   - **HLX DLSS** (experimental, when HelixSR 3.x is installed) — [HelixSR](https://github.com/lonewolf0622/HelixSR) runs NVIDIA's DLSS Model E network as D3D12 compute shaders (DX12 games only), in `custom/HLX DLSS/dlss/`. Releases ship no NVIDIA files, so the panel only checks whether the **newest** HelixSR release (pre-releases included) is installed, showing releases by their full name (e.g. *HelixSR 3.2.0 (pre-release)*; a zip uploaded again under the same tag shows as *re-uploaded <date>*) and, if not, downloads it (verified against GitHub's SHA256) and runs HelixSR's own setup, which builds the network on the device (about 7–10 minutes on a Steam Deck; downloads NVIDIA's DLSS DLL after you confirm). The build lives in `~/fgmod-helixsr/current` and replaces the older one only once it succeeds. After installing or updating HelixSR, press **Patch All** again.
-  - **Show upscaler in game** (shown once a game is patched) turns on OptiScaler's FPS overlay in that game's `OptiScaler.ini` (`[Menu] ShowFps=true`, `FpsOverlayType=1`): its line ends with the input and the upscaler that runs, e.g. `DLSS -> FSR 4.1.2`. Off sets `ShowFps=false` and the overlay type back to auto.
   - Frame generation is Nukems FG (`FGInput=NvngxFG` + `FGNvngxReplacement=Nukems`). Unpatching removes the `custom/` folders and puts back the previous values. Games patched with an older runtime keep it until they are patched again.
   - FSR 4 can silently fall back to FSR3 on unsupported hardware; set `FSR_Fsr4EnableWatermark=true` to confirm the active path (`FSR4`, `FSR4-i8`, `FSR4L-i8` or `FSR3`).
 - **Proton FSR4** toggle (experimental, any game, DX12 with FSR 3.1): runs the game's FSR 3.1 as FSR 4 without OptiScaler, on the latest Proton-CachyOS. Turned on, it shows an **FSR version** list:
@@ -97,7 +96,7 @@ At runtime both mods hook the DXGI swap‑chain — ReShade for post‑processin
   - **FSR 4.1.1** — the full INT8 network of the previous version (`PROTON_FSR4_UPGRADE=4.1.1`).
 
   Proton-CachyOS downloads AMD's DLL itself. Only when it doesn't list the picked version, or the file can't be reached, the plugin gives it its own copy of the same DLL by path (`PROTON_FSR4_UPGRADE=~/fgmod-proton-fsr4/<dll>`); picking the version again goes back to Proton's. The toggle sets **Proton-CachyOS Latest** for the game, the newest release (x86_64, about 330 MB, SHA-512 checked) as it comes, in `compatibilitytools.d/proton-cachyos-jedi-latest`. Turning it on checks for a newer release and replaces the copy in place (skipped while a game runs on it; offline, the copy stays). Picking another version only changes the launch options. Steam lists a new Proton only after a restart, so the first time a dialog offers **Restart Steam** and the plugin sets the Proton by itself after it. Turning it off removes the variables and puts back the game's previous Proton. If the game's Proton can't run the picked version, a button switches it to Proton-CachyOS Latest. Copies from 1.1.42 or older (`compatibilitytools.d/*-jedi-fsr4lite`) aren't used for new games: delete the folder once no game is set to it.
-- **Show active FSR in game** toggle (right below it): adds `PROTON_FSR4_INDICATOR=1`, Proton-CachyOS's own option, so a watermark shows top left which FSR runs: `FSR4L-i8` (4.1.2 Lite), `FSR4-i8-2` (4.1.2 Full) or `FSR4-i8` (4.1.1). It shows for games Steam runs with Proton-CachyOS or with Proton FSR4 on. With OptiScaler, its own watermark is `FSR_Fsr4EnableWatermark=true`.
+- **Show active FSR in game** toggle (right below it, only with **Proton FSR4** on): adds `PROTON_FSR4_INDICATOR=1`, Proton-CachyOS's own watermark, top left: `FSR4L-i8` is 4.1.2 Lite, `FSR4-i8-2` is 4.1.2 Full and `FSR4-i8` is 4.1.1. Turning **Proton FSR4** off removes it. With OptiScaler, its menu (Insert) shows the active upscaler.
 - Per‑game patch/unpatch.
 - Installs always unpack the complete bundled `0.9.4` into `~/fgmod`. **Framegen Management** shows the injector patched games run, `10.0.0-b5b4ec1-jedi1`, which OptiScaler's own menu calls `v10.0.0-dev (b5b4ec1)`.
 
@@ -106,6 +105,11 @@ At runtime both mods hook the DXGI swap‑chain — ReShade for post‑processin
 - Downloads ReShade from reshade.me with an **installed vs. latest** version widget, and **updates itself**: when the plugin loads and every 6 hours, a newer release replaces ReShade's DLLs for every patched game, from its next launch. Shaders, presets, `ReShade.ini` and the add-on choice stay as they are. Patched games link to it, so `~/.local/share/reshade` stays when the plugin is uninstalled: delete it by hand if you no longer want it.
 - Shader pack selection (AstrayFX, MartyMcFly, prod80, SweetFX, RetroArch…).
 - Per‑game patch/unpatch, with the API auto‑detected.
+
+**Miscellaneous** (last section of **Advanced controls**)
+- **Limit battery to 80%**: turns the Linux kernel's own charge limit on or off, for devices whose menus don't offer it, such as the Legion Go S. It uses the battery's `charge_types` (`Long_Life`, a fixed limit set by the device's firmware: 80% on the Legion Go family) or `charge_control_end_threshold` (80 / 100), whichever the driver has. With neither, the toggle is disabled.
+- Only root can change it, so it asks for the sudo password each time. The password goes straight to `sudo` and is never stored or logged. If you never set one: Desktop Mode → Konsole → `passwd`.
+- The toggle shows what the device reports. Whether the limit survives a restart depends on the device's firmware.
 
 **Coexistence**
 - Automatic, conflict‑free default slots (ReShade `dxgi`, Frame Gen `winmm`) + a **manual slot override** per game.
@@ -134,6 +138,7 @@ See [Building](#building) below, then zip the folder (with `bin/` + `dist/`) and
 **Advanced controls** (toggle near the top) expose the original per‑engine UIs when you need them:
 - OptiScaler: proxy DLL, **Apply only OptiScaler** / **Remove only OptiScaler**.
 - ReShade: add‑ons (on by default) and AutoHDR toggles, shader pack selection, **Apply only ReShade** / **Remove only ReShade**.
+- Miscellaneous: **Limit battery to 80%**.
 - Coexistence / DLL slots: inspect what's active and override the Frame Generation slot per game.
 
 > **Removing one mod keeps the other one working.** OptiScaler's cleanup puts back the game DLLs it had set aside, so **Remove only OptiScaler** re‑links ReShade afterwards; both partial removals then rewrite the launch options for whatever stays behind (and give back your own when nothing does). Removing ReShade also deletes `ReShadePreset.ini`.
@@ -146,16 +151,9 @@ See [Building](#building) below, then zip the folder (with `bin/` + `dist/`) and
 
 ## Building
 
-Requirements: **Node.js ≥ 18** and **pnpm**.
+There is no build step: `dist/index.js` is the frontend's source, edited directly.
 
-```bash
-pnpm install
-pnpm build      # outputs dist/index.js
-```
-
-The OptiScaler binaries (`bin/`) and ReShade assets are **not committed** — they are listed under `remote_binary` in `package.json` and fetched by Decky's build tooling, or you can drop the OptiScaler runtime files into `bin/` manually for a self‑contained sideload zip.
-
-> **Filesystem note:** pnpm uses symlinks. If your working copy lives on NTFS/exFAT (no symlink support), build in an ext4/`/tmp` location and copy `dist/` back.
+The OptiScaler binaries (`bin/`) and ReShade assets are mostly **not committed**: they are listed under `remote_binary` in `package.json`, and Decky's installer downloads them and checks their SHA-256. You can also drop them into `bin/` for a self‑contained sideload zip.
 
 ---
 
@@ -163,7 +161,7 @@ The OptiScaler binaries (`bin/`) and ReShade assets are **not committed** — th
 
 ```
 Jedi-ReFrameShade4All/
-├─ main.py                  # merged back-end: _OptiScalerMixin + _ReShadeMixin + _HelixSRMixin + _LsfgMixin → Plugin
+├─ main.py                  # merged back-end: _OptiScalerMixin + _ReShadeMixin + _HelixSRMixin + _LsfgMixin + _BatteryMixin → Plugin
 ├─ defaults/py_modules/lsfg_vk/  # MAKO services from Jedi LSFG-VK (MAKO install, profiles, ~/.jedi-lsfg wrapper)
 ├─ plugin.json              # Decky manifest (name/id: Jedi-ReFrameShade4All)
 ├─ package.json             # version and remote_binary list
@@ -172,7 +170,7 @@ Jedi-ReFrameShade4All/
 └─ dist/index.js            # the frontend, edited directly (no build step)
 ```
 
-The panel is two parallel sections under an **Advanced controls** toggle — **FRAMEGEN MANAGEMENT**, showing the bundled OptiScaler's version, and **RESHADE MANAGEMENT**, showing install state, version, and *up to date / update available* with an Install/Update button.
+The **Advanced controls** toggle shows three sections — **FRAMEGEN MANAGEMENT**, showing the bundled OptiScaler's version, **RESHADE MANAGEMENT**, showing install state, version, and *up to date / update available* with an Install/Update button, and **MISCELLANEOUS**, with the battery limit.
 
 **Back‑end architecture:** the two original `main.py` files are combined into one Decky‑safe `Plugin` class using mixins (`_OptiScalerMixin`, `_ReShadeMixin`). Method‑name collisions (`_main`, `_unload`, `list_installed_games`, `log_error`) are resolved in the final `Plugin`, which also adds the one‑button flow (`patch_all_game` / `unpatch_all_game`) and the coexistence layer (`patch_game` slot override, `get_combined_game_status`). `patch_all_game` applies Frame Generation (winmm) **before** ReShade (dxgi) so OptiScaler's proxy cleanup can't displace ReShade's DLL.
 
@@ -182,7 +180,7 @@ The panel is two parallel sections under an **Advanced controls** toggle — **F
 
 ## Safety & disclaimers
 
-- **Anti‑cheat:** ReShade **with add‑ons** can trip anti‑cheat in online games. Use add‑ons only where it's allowed; the toggle ships **off** with a warning.
+- **Anti‑cheat:** ReShade **with add‑ons** can trip anti‑cheat in online games. Use add‑ons only where it's allowed; the toggle is **on** by default, so turn it off for those.
 - **Runtime conflicts:** both mods hook the DXGI swap‑chain (Frame Gen for generation, ReShade for post‑processing). It usually works, but load order can be game‑specific — the manual slot picker is the escape hatch.
 - This project ships/manages third‑party binaries (OptiScaler, ReShade, FSR/XeSS/DLSS‑to‑FSR components). Their licenses live in `defaults/assets/licenses/`.
 

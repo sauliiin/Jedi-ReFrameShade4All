@@ -322,7 +322,6 @@ function OptiScalerControls({ fgmodInfo, fsr4Variant = DEFAULT_FSR4_VARIANT, app
 
 const listInstalledGames = callable("list_installed_games");
 const getCombinedGameStatus = callable("get_combined_game_status");
-const setUpscalerOverlay = callable("set_upscaler_overlay");
 const patchAllGame = callable("patch_all_game");
 const unpatchAllGame = callable("unpatch_all_game");
 const getCachyosFsr4Status = callable("get_cachyos_fsr4_status");
@@ -981,7 +980,13 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
     };
     const applyFsr4Choice = async (choice, dll = "") => {
         const id = parseInt(appid, 10);
-        SteamClient.Apps.SetAppLaunchOptions(id, withFsr4Choice(await getLaunchOptions(id), choice, dll));
+        let next = withFsr4Choice(await getLaunchOptions(id), choice, dll);
+        // The watermark's toggle only shows with Proton FSR4 on, so turning it off takes the watermark along.
+        if (!choice) {
+            next = withLaunchEnv(next, FSR4_INDICATOR_ENV, false);
+            setFsr4Indicator(false);
+        }
+        SteamClient.Apps.SetAppLaunchOptions(id, next);
         setFsr4Choice(choice);
     };
     // A choice: the game on Proton-CachyOS Latest and the FSR version and model in its launch options. Picking
@@ -1034,34 +1039,11 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
             const current = await getLaunchOptions(parseInt(appid, 10));
             SteamClient.Apps.SetAppLaunchOptions(parseInt(appid, 10), withLaunchEnv(current, FSR4_INDICATOR_ENV, enabled));
             setFsr4Indicator(enabled);
-            say.ok(`FSR watermark ${enabled ? "on" : "off"}.`);
+            say.ok(`FSR watermark ${enabled ? "on" : "off"}. Restart the game.`);
         }
         catch (e) {
             say.fail(String(e));
             await logError(`SteamGameCombinedSection -> ${FSR4_INDICATOR_ENV}: ${String(e)}`);
-        }
-    };
-    // OptiScaler's FPS overlay with the input and the upscaler it runs, e.g. "DLSS -> FSR 4", in the game's OptiScaler.ini.
-    const handleOverlayToggle = async (enabled) => {
-        if (!appid)
-            return;
-        try {
-            setBusy(true);
-            const r = await setUpscalerOverlay(appid, enabled);
-            if (r.status === "success") {
-                setStatus((current) => (current ? { ...current, upscaler_overlay: enabled } : current));
-                say.ok(r.message || `Upscaler overlay ${enabled ? "on" : "off"}.`);
-            }
-            else {
-                say.fail(r.message || "Could not change the overlay.");
-            }
-        }
-        catch (e) {
-            say.fail(String(e));
-            await logError(`SteamGameCombinedSection -> overlay: ${String(e)}`);
-        }
-        finally {
-            setBusy(false);
         }
     };
     const loadStatus = async (id) => {
@@ -1194,11 +1176,9 @@ function SteamGameCombinedSection({ fsr4Variant, appid, setAppid, addon, advance
             protonNeedsRestart && window.SP_REACT.createElement(RestartSteamRows, { busy: busy }),
             protonOutdated && !busy && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
                 window.SP_REACT.createElement(DFL.ButtonItem, { layout: "below", description: `The game's Proton can't run ${FSR4_CHOICES[fsr4Choice].label}.`, onClick: () => void handleFsr4Choice(fsr4Choice) }, `Switch to ${LATEST_TOOL_LABEL}`))),
-            // Proton-CachyOS's own watermark, so only for games on it (or with Proton FSR4 on).
-            (cachyos?.supported || fsr4Choice || fsr4Indicator) && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
-                window.SP_REACT.createElement(DFL.ToggleField, { label: "Show active FSR in game", description: "Proton-CachyOS's watermark, top left: FSR4L-i8 is 4.1.2 Lite, FSR4-i8-2 is 4.1.2 Full, FSR4-i8 is 4.1.1. Restart the game.", checked: fsr4Indicator, disabled: busy, onChange: (v) => void handleFsrIndicatorToggle(v) }))),
-            status?.optiscaler_patched && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
-                window.SP_REACT.createElement(DFL.ToggleField, { label: "Show upscaler in game", description: "OptiScaler's FPS overlay names the upscaler it runs. Close the game first.", checked: !!status.upscaler_overlay, disabled: busy, onChange: (v) => void handleOverlayToggle(v) }))),
+            // Left on without Proton FSR4 (set by an older version), it still shows, so it can be turned off.
+            (fsr4Choice || fsr4Indicator) && (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
+                window.SP_REACT.createElement(DFL.ToggleField, { label: "Show active FSR in game", description: "Proton-CachyOS watermark that shows the active FSR upscaler.", checked: fsr4Indicator, disabled: busy, onChange: (v) => void handleFsrIndicatorToggle(v) }))),
             window.SP_REACT.createElement(HelixSRPanel, null),
             window.SP_REACT.createElement(DFL.PanelSectionRow, null,
                 window.SP_REACT.createElement("div", { className: "jedi-cta" },
@@ -1843,6 +1823,57 @@ function ReShadeInstallerSection({ appid, addon, setAddon, engineCheck, onEngine
         window.SP_REACT.createElement(NoticeRow, { notice: notice })));
 }
 
+const getBatteryLimitStatus = callable("get_battery_limit_status");
+const setBatteryLimit = callable("set_battery_limit");
+// The password only goes to sudo for that one change: it isn't kept anywhere.
+function SudoPasswordModal({ onSubmit, closeModal }) {
+    const [password, setPassword] = SP_REACT.useState("");
+    return (window.SP_REACT.createElement(DFL.ConfirmModal, { strTitle: "Sudo password", strDescription: "Only root can change the charge limit. The password isn't saved.", strOKButtonText: "Apply", strCancelButtonText: "Cancel", bOKDisabled: !password, onOK: () => onSubmit(password), closeModal: closeModal },
+        window.SP_REACT.createElement(DFL.TextField, { label: "Password", bIsPassword: true, focusOnMount: true, value: password, onChange: (e) => setPassword(e.target.value) })));
+}
+// Device settings that aren't about a game. The state always comes from the device, never from what was asked for.
+function MiscellaneousSection() {
+    const [battery, setBattery] = SP_REACT.useState(null);
+    const [busy, setBusy] = SP_REACT.useState(false);
+    const [notice, say] = useNotice();
+    const refresh = async () => {
+        try {
+            setBattery(await getBatteryLimitStatus());
+        }
+        catch (e) {
+            await logError(`MiscellaneousSection -> status: ${String(e)}`);
+        }
+    };
+    SP_REACT.useEffect(() => {
+        void refresh();
+    }, []);
+    const apply = async (enabled, password = "") => {
+        try {
+            setBusy(true);
+            say.clear();
+            const r = await setBatteryLimit(enabled, password);
+            if (r.status === "password_required")
+                DFL.showModal(window.SP_REACT.createElement(SudoPasswordModal, { onSubmit: (typed) => void apply(enabled, typed) }));
+            else if (r.status === "success")
+                say.ok(enabled ? "Charging stops at 80%." : "The battery charges to 100%.");
+            else
+                say.fail(r.message || "Could not change the charge limit.");
+        }
+        catch {
+            say.fail("Could not change the charge limit.");
+            await logError("MiscellaneousSection -> charge limit failed");
+        }
+        finally {
+            await refresh();
+            setBusy(false);
+        }
+    };
+    return (window.SP_REACT.createElement(DFL.PanelSection, { title: "Miscellaneous" },
+        window.SP_REACT.createElement(DFL.PanelSectionRow, null,
+            window.SP_REACT.createElement(DFL.ToggleField, { label: "Limit battery to 80%", description: battery && !battery.supported ? "Not available: this device's driver has no charge limit." : "Stops charging at 80%. Asks for the sudo password.", checked: !!battery?.enabled, disabled: busy || !battery?.supported, onChange: (v) => void apply(v) })),
+        window.SP_REACT.createElement(NoticeRow, { notice: notice })));
+}
+
 const getPluginUpdateStatus = callable("get_plugin_update_status");
 const installPluginUpdate = callable("install_plugin_update");
 // Plugin self-update: compares this plugin with its newest GitHub release; the backend writes the
@@ -1962,9 +1993,10 @@ function MainContent() {
         window.SP_REACT.createElement("style", null, panelCss()),
         window.SP_REACT.createElement(SteamGameCombinedSection, { fsr4Variant: fsr4Variant, appid: selectedAppid, setAppid: setSelectedAppid, addon: addon, advanced: advanced, onEnginesChanged: onEnginesChanged, advancedToggle: window.SP_REACT.createElement(DFL.PanelSection, null,
                 window.SP_REACT.createElement(DFL.PanelSectionRow, null,
-                    window.SP_REACT.createElement(DFL.ToggleField, { label: "Advanced controls", description: "Per-engine apply, proxy DLL, shaders.", checked: advanced, onChange: setAdvanced }))), advancedSections: window.SP_REACT.createElement(window.SP_REACT.Fragment, null,
+                    window.SP_REACT.createElement(DFL.ToggleField, { label: "Advanced controls", description: "Per-engine apply, proxy DLL, shaders, battery limit.", checked: advanced, onChange: setAdvanced }))), advancedSections: window.SP_REACT.createElement(window.SP_REACT.Fragment, null,
                 window.SP_REACT.createElement(OptiScalerControls, { fgmodInfo: fgmodInfo, fsr4Variant: fsr4Variant, appid: selectedAppid }),
-                window.SP_REACT.createElement(ReShadeInstallerSection, { appid: selectedAppid, addon: addon, setAddon: setAddon, engineCheck: engineCheck, onEnginesChanged: onEnginesChanged })) }),
+                window.SP_REACT.createElement(ReShadeInstallerSection, { appid: selectedAppid, addon: addon, setAddon: setAddon, engineCheck: engineCheck, onEnginesChanged: onEnginesChanged }),
+                window.SP_REACT.createElement(MiscellaneousSection, null)) }),
         window.SP_REACT.createElement(PluginUpdateSection, { advanced: advanced })));
 }
 var index = definePlugin(() => {

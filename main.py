@@ -2678,20 +2678,6 @@ class _ReShadeMixin:
             decky.logger.error(f"Error loading installed configuration: {str(e)}")
             return {"status": "error", "message": str(e), "config": None}
 
-    async def clear_installed_configuration(self) -> dict:
-        """Clear the installed configuration (called on uninstall)"""
-        try:
-            config_file = os.path.join(self.main_path, "installed_config.json")
-            
-            if os.path.exists(config_file):
-                os.remove(config_file)
-            
-            return {"status": "success"}
-            
-        except Exception as e:
-            decky.logger.error(f"Error clearing installed configuration: {str(e)}")
-            return {"status": "error", "message": str(e)}
-
     @_worker
     async def get_available_shaders(self) -> dict:
         """Get list of available shader packages for selection"""
@@ -4330,7 +4316,7 @@ class _HelixSRMixin:
                     "message": f"{latest['label']} (the latest) is already installed."}
         self._helixsr_download = {"tag": latest["tag"], "version": latest["version"], "label": latest["label"], "path": None,
                                   "total": latest.get("size"), "phase": "downloading", "error": None}
-        asyncio.get_event_loop().create_task(self._helixsr_install_task(latest))
+        self._helixsr_task = asyncio.get_running_loop().create_task(self._helixsr_install_task(latest))
         size_mb = f" ({int(latest['size']) / 1048576:.0f} MB)" if latest.get("size") else ""
         return {"status": "success", "started": True,
                 "message": f"Downloading {latest['label']}{size_mb}, then building its network "
@@ -4602,8 +4588,116 @@ class _LsfgMixin:
         install.cleanup_on_uninstall()
 
 
+# ===== Battery charge limit =====
+POWER_SUPPLY_DIR = Path("/sys/class/power_supply")
+BATTERY_LIMIT_PERCENT = 80
+SUDO_TIMEOUT = 30
+SUDO_WRITE_FAILED = 42   # the exit code of our own script: sudo worked, the driver refused the value
+
+
+class _BatteryMixin:
+    """The kernel's battery charge limit, for devices whose own menus don't offer it (the Legion Go S).
+
+    Two kernel interfaces, whichever the device's driver has:
+    - charge_control_end_threshold: the percentage where charging stops.
+    - charge_types with Long_Life: a fixed limit of the firmware, 80% on the Legion Go family (lenovo-wmi-other).
+    Only root writes them. The sudo password comes from the panel for that one write and is never stored or logged.
+    """
+
+    def _battery_limit_control(self) -> tuple[Path, str, str] | None:
+        """(sysfs file, value with the limit on, value with it off), or None when the driver has no charge limit."""
+        for supply in sorted(POWER_SUPPLY_DIR.glob("*")):
+            # Controllers and mice are batteries too: their scope is "Device".
+            if self._battery_read(supply / "type") != "Battery" or self._battery_read(supply / "scope") == "Device":
+                continue
+            threshold = supply / "charge_control_end_threshold"
+            if self._battery_read(threshold):
+                return threshold, str(BATTERY_LIMIT_PERCENT), "100"
+            types = supply / "charge_types"
+            if "Long_Life" in self._battery_read(types):
+                return types, "Long_Life", "Standard"
+        return None
+
+    @staticmethod
+    def _battery_read(path: Path) -> str:
+        try:
+            return path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return ""
+
+    def _battery_limit_on(self, path: Path) -> bool:
+        value = self._battery_read(path)
+        if path.name == "charge_types":
+            return "[Long_Life]" in value   # "Standard [Long_Life]": the active one is in brackets
+        return value.isdigit() and 0 < int(value) <= BATTERY_LIMIT_PERCENT
+
+    def _battery_limit_status(self) -> dict:
+        control = self._battery_limit_control()
+        return {
+            "status": "success",
+            "supported": control is not None,
+            "enabled": self._battery_limit_on(control[0]) if control else False,
+        }
+
+    def _battery_sudo_write(self, path: Path, value: str, password: str) -> dict | None:
+        """Writes value as root. None when it went well, else the answer for the panel."""
+        env = {**self._helixsr_clean_env(), "LC_ALL": "C"}
+        sudo = shutil.which("sudo", path=env["PATH"])
+        if not sudo:
+            return {"status": "error", "message": "sudo not found on this system."}
+        # -k ignores sudo's cached login, so the password typed is the one checked. It goes in through stdin: in the
+        # arguments any process could read it.
+        auth = ["-S", "-k", "-p", ""] if password else ["-n"]
+        script = f'printf %s "$1" > "$2" || exit {SUDO_WRITE_FAILED}'
+        result = subprocess.run(
+            [sudo, *auth, "--", "/bin/sh", "-c", script, "sh", value, str(path)],
+            input=f"{password}\n" if password else "", capture_output=True, text=True, env=env, timeout=SUDO_TIMEOUT,
+        )
+        if result.returncode == 0:
+            return None
+        if result.returncode == SUDO_WRITE_FAILED:
+            decky.logger.error(f"[Battery] {path} refused {value}: {result.stderr.strip()}")
+            return {"status": "error", "message": "The device's driver refused the change."}
+        if not password:
+            return {"status": "password_required"}
+        return {"status": "error", "message": "Wrong sudo password, or none set yet (Desktop Mode → Konsole → passwd)."}
+
+    def _set_battery_limit(self, enabled: bool, password: str) -> dict:
+        control = self._battery_limit_control()
+        if not control:
+            return {"status": "error", "message": "This device's driver has no charge limit."}
+        path, limited, full = control
+        if self._battery_limit_on(path) != enabled:
+            value = limited if enabled else full
+            if os.access(path, os.W_OK):
+                path.write_text(value, encoding="utf-8")
+            else:
+                failed = self._battery_sudo_write(path, value, password)
+                if failed:
+                    return failed
+            if self._battery_limit_on(path) != enabled:
+                return {"status": "error", "message": "The device didn't keep the change."}
+        return {"status": "success", "enabled": enabled}
+
+    async def get_battery_limit_status(self) -> dict:
+        try:
+            return await asyncio.to_thread(self._battery_limit_status)
+        except Exception as exc:
+            decky.logger.warning(f"[Battery] status failed: {exc}")
+            return {"status": "error", "supported": False, "enabled": False, "message": str(exc)}
+
+    async def set_battery_limit(self, enabled: bool, password: str = "") -> dict:
+        """Turns the limit on or off. "password_required": ask for the sudo password and call again with it."""
+        try:
+            return await asyncio.to_thread(self._set_battery_limit, bool(enabled), str(password or ""))
+        except Exception as exc:
+            # Only the kind of error: nothing that could carry the password.
+            decky.logger.error(f"[Battery] changing the limit failed: {type(exc).__name__}")
+            return {"status": "error", "message": "Could not change the charge limit."}
+
+
 # ===== Unified plugin =====
-class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
+class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin, _BatteryMixin):
     # Coexistence policy ("fixed + auto-merge"): ReShade owns the graphics proxy slot
     # (default dxgi); OptiScaler/Framegen is forced onto a non-graphics proxy so the two
     # never fight over the same file.
@@ -5118,40 +5212,6 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
     async def get_combined_game_status(self, appid) -> dict:
         return await asyncio.to_thread(self._combined_game_status, appid)
 
-    # ── In-game upscaler overlay (OptiScaler's FPS overlay, which ends with the input and the upscaler) ──
-    def _upscaler_overlay_on(self, directory) -> bool:
-        try:
-            text = (Path(directory) / "OptiScaler.ini").read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return False
-        return (self._helixsr_ini_get(text, "Menu", "ShowFps") or "").strip().lower() == "true"
-
-    def _set_upscaler_overlay(self, appid, enabled: bool) -> dict:
-        game = self._game_record(str(appid))
-        opti = self._game_status(str(appid), game)
-        if not opti.get("patched") or not opti.get("target_dir"):
-            return {"status": "error", "message": "Patch the game first."}
-        ini = Path(opti["target_dir"]) / "OptiScaler.ini"
-        if not ini.exists():
-            return {"status": "error", "message": "OptiScaler.ini not found. Patch the game again."}
-        text = ini.read_text(encoding="utf-8", errors="replace")
-        text = self._helixsr_ini_set(text, "Menu", "ShowFps", "true" if enabled else "false")
-        # 1: FPS, then the input and the upscaler (e.g. "DLSS -> FSR 4"). Off puts OptiScaler's default back.
-        text = self._helixsr_ini_set(text, "Menu", "FpsOverlayType", "1" if enabled else "auto")
-        ini.write_text(text, encoding="utf-8")
-        return {
-            "status": "success",
-            "enabled": bool(enabled),
-            "message": f"Upscaler overlay {'on' if enabled else 'off'}. It applies the next time the game starts.",
-        }
-
-    async def set_upscaler_overlay(self, appid, enabled: bool) -> dict:
-        try:
-            return await asyncio.to_thread(self._set_upscaler_overlay, appid, bool(enabled))
-        except Exception as exc:
-            decky.logger.error(f"set_upscaler_overlay failed: {exc}")
-            return {"status": "error", "message": str(exc)}
-
     def _combined_game_status(self, appid) -> dict:
         game = self._game_record(str(appid))
         opti = self._game_status(str(appid), game)
@@ -5169,7 +5229,6 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
             "appid": str(appid),
             "name": opti.get("name"),
             "optiscaler_patched": bool(opti.get("patched")),
-            "upscaler_overlay": self._upscaler_overlay_on(directory) if directory and opti.get("patched") else False,
             "optiscaler_slot": opti.get("dll_name"),
             "optiscaler_variant": opti.get("fsr4_variant"),
             "optiscaler_variant_label": opti.get("fsr4_variant_label"),
@@ -5180,7 +5239,6 @@ class Plugin(_OptiScalerMixin, _ReShadeMixin, _HelixSRMixin, _LsfgMixin):
             "target_dir": str(directory) if directory else None,
         }
 
-    # ── OptiScaler version/update status (mirrors get_reshade_update_status) ──
     # ── Plugin self-update (GitHub releases → Decky's installer) ─────────────
     _plugin_update_cache = None   # (fetched_at, release)
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.44
+
+### Added
+- **Miscellaneous** section at the end of **Advanced controls**, with **Limit battery to 80%**: it turns the Linux kernel's charge limit on or off on devices whose menus don't offer it, such as the Legion Go S (`charge_types` or `charge_control_end_threshold`, whichever the driver has). It asks for the sudo password, which is never stored or logged.
+
+### Changed
+- **Show active FSR in game** only shows with **Proton FSR4** on, with a shorter description. Turning **Proton FSR4** off also removes its watermark. A watermark left on without **Proton FSR4** still shows its toggle, so it can be turned off.
+
+### Removed
+- **Show upscaler in game**: OptiScaler's own menu (Insert) shows the same. Games where it was on keep the overlay until it's turned off in that menu.
+- Unused backend code, and the README's build steps, which no longer applied.
+
 ## 1.1.43
 
 ### Changed
