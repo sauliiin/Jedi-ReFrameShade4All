@@ -4700,6 +4700,10 @@ class _BatteryMixin:
 FLATPAK_UPDATE_UNIT = "jedi-flatpak-update"
 FLATPAK_CHECK_TIMEOUT = 180
 FLATPAK_UPDATE_TIMEOUT = 7200
+# What "flatpak update" prints to a pipe: a numbered list of what it will do, then a line for each advance.
+FLATPAK_LIST_ROW = re.compile(r"\s*(\d+)\.\t[^\t]*\t\s*(\S+)")                      # " 2.\t   \torg.gnome.Mines\tstable\tu..."
+FLATPAK_STEP = re.compile(r"(Updating|Installing|Uninstalling)(?: (\d+)/(\d+))?…")   # "Updating 2/4… ███▌   45%  3.2 MB/s  00:12"
+FLATPAK_PERCENT = re.compile(r"(\d+)%\s*(.*)$")
 
 
 class _FlatpakMixin:
@@ -4709,8 +4713,8 @@ class _FlatpakMixin:
     commands go through the user's systemd, which belongs to that session.
     """
 
-    # What the panel's terminal box shows, and how the last run ended: {"status", "message"}.
-    _flatpak_job = {"active": False, "lines": [], "result": None}
+    # What the panel's terminal box shows (the steps, and how far the current one is), and how the last run ended.
+    _flatpak_job = {"active": False, "lines": [], "percent": None, "detail": "", "result": None}
 
     def _flatpak_command(self, args: list[str], timeout: int, unit: str = "") -> tuple[list[str], dict]:
         """(command, environment) that runs flatpak in the user's session, for at most timeout seconds."""
@@ -4721,7 +4725,7 @@ class _FlatpakMixin:
             if not shutil.which(tool, path=env["PATH"]):
                 raise RuntimeError(f"{tool} not found on this system.")
         command = ["systemd-run", "--user", "--quiet", "--collect", "--pipe", "--wait",
-                   "-p", f"RuntimeMaxSec={timeout}", "-E", "LC_ALL=C"]
+                   "-p", f"RuntimeMaxSec={timeout}", "-E", "LC_ALL=C.UTF-8"]
         if unit:
             command.append(f"--unit={unit}")
         return [*command, "flatpak", *args], env
@@ -4747,27 +4751,52 @@ class _FlatpakMixin:
                 pending[ref] = name.strip() or ref.split("/")[0]
         return pending
 
-    def _run_flatpak_update(self, lines: list[str]) -> dict:
+    def _flatpak_follow(self, line: str, job: dict, names: dict, ops: dict) -> None:
+        """Takes one line of flatpak's output to the terminal box. ops: {number: id}, from the list it prints first."""
+        row = FLATPAK_LIST_ROW.match(line)
+        if row:
+            ops[row.group(1)] = row.group(2)
+            return
+        step = FLATPAK_STEP.match(line)
+        if not step:
+            return
+        action, number, total = step.groups()
+        number, total = number or "1", total or "1"
+        app = ops.get(number, "")
+        name = names.get(app) or app
+        if app.endswith(".Locale"):
+            base = app.removesuffix(".Locale")
+            name = f"{names.get(base) or base} (languages)"
+        title = f"[{number}/{total}] {'Removing ' if action == 'Uninstalling' else ''}{name}".rstrip()
+        if job["lines"][-1] != title:
+            job["lines"].append(title)
+            job.update(percent=0, detail="")
+        percent = FLATPAK_PERCENT.search(line)
+        if percent:
+            # flatpak's estimate can go back a little: the bar doesn't. At 100% it still has to put the files in
+            # place, which it doesn't measure.
+            value = max(job["percent"] or 0, min(100, int(percent.group(1))))
+            job.update(percent=value, detail="installing..." if value == 100 else " ".join(percent.group(2).split()))
+
+    def _run_flatpak_update(self, job: dict) -> dict:
+        lines = job["lines"]
         lines.append("Checking for updates...")
         pending = self._flatpak_pending()
         if not pending:
             return {"status": "success", "message": "Discover apps are up to date."}
         lines.append(f"{len(pending)} update{'s' if len(pending) != 1 else ''} found")
-        command, env = self._flatpak_command(["update", "-y", "--noninteractive"], FLATPAK_UPDATE_TIMEOUT, FLATPAK_UPDATE_UNIT)
-        seen, error = set(), ""
+        # Without --noninteractive, which hides the progress. -y and no stdin: it never waits for an answer.
+        command, env = self._flatpak_command(["update", "-y"], FLATPAK_UPDATE_TIMEOUT, FLATPAK_UPDATE_UNIT)
+        names, ops, error = {ref.split("/")[0]: name for ref, name in pending.items()}, {}, ""
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                              text=True, errors="replace", env=env) as proc:
+                              text=True, encoding="utf-8", errors="replace", env=env) as proc:
             for line in proc.stdout:
-                step = re.match(r"(?:Updating|Installing) (\S+)", line)
-                ref = self._flatpak_ref(step.group(1)) if step else ""
-                # Translations and other extras it brings along aren't in the list: they don't count.
-                if ref in pending and ref not in seen:
-                    seen.add(ref)
-                    lines.append(f"[{len(seen)}/{len(pending)}] {pending[ref]}")
-                elif re.match(r"error:|Error:|Failed", line):
+                self._flatpak_follow(line, job, names, ops)
+                if re.match(r"error:|Error:|Failed", line):
                     error = line.strip()
                     decky.logger.error(f"[Flatpak] {error}")
         # What is still listed wasn't updated, whatever the command said.
+        job.update(percent=None, detail="")
         lines.append("Verifying...")
         left = [name for ref, name in self._flatpak_pending().items() if ref in pending]
         done = len(pending) - len(left)
@@ -4778,7 +4807,7 @@ class _FlatpakMixin:
 
     async def _flatpak_update_task(self, job: dict) -> None:
         try:
-            job["result"] = await asyncio.to_thread(self._run_flatpak_update, job["lines"])
+            job["result"] = await asyncio.to_thread(self._run_flatpak_update, job)
         except Exception as exc:
             decky.logger.error(f"[Flatpak] update failed: {exc}")
             job["result"] = {"status": "error", "message": f"Could not update: {exc}"}
@@ -4788,13 +4817,13 @@ class _FlatpakMixin:
     async def update_flatpaks(self) -> dict:
         """Checks and updates in the background; get_flatpak_update_progress says how it goes."""
         if not self._flatpak_job["active"]:
-            self._flatpak_job = {"active": True, "lines": [], "result": None}
+            self._flatpak_job = {"active": True, "lines": [], "percent": None, "detail": "", "result": None}
             self._flatpak_task = asyncio.get_running_loop().create_task(self._flatpak_update_task(self._flatpak_job))
         return {"status": "success"}
 
     async def get_flatpak_update_progress(self) -> dict:
         job = self._flatpak_job
-        return {"active": job["active"], "lines": list(job["lines"]), "result": job["result"]}
+        return {**job, "lines": list(job["lines"])}
 
 
 # ===== Unified plugin =====

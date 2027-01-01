@@ -110,7 +110,7 @@ At runtime both mods hook the DXGI swap‑chain — ReShade for post‑processin
 - **Limit battery to 80%**: turns the Linux kernel's own charge limit on or off, for devices whose menus don't offer it, such as the Legion Go S. It uses the battery's `charge_types` (`Long_Life`, a fixed limit set by the device's firmware: 80% on the Legion Go family) or `charge_control_end_threshold` (80 / 100), whichever the driver has. With neither, the toggle is disabled.
 - Only root can change it, so it asks for the sudo password each time. The password goes straight to `sudo` and is never stored or logged. If you never set one: Desktop Mode → Konsole → `passwd`.
 - The toggle shows what the device reports. Whether the limit survives a restart depends on the device's firmware.
-- **Update Discover apps**: checks and installs every Flatpak update (apps and runtimes, which is what Discover updates on SteamOS) in the background, with no need for Desktop Mode or a password. A small terminal box shows the steps while it runs, and the result says what couldn't be updated. System updates stay in Steam's settings.
+- **Update Discover apps**: checks and installs every Flatpak update (apps and runtimes, which is what Discover updates on SteamOS) in the background, with no need for Desktop Mode or a password. A small terminal box shows each app with its progress bar, speed and time left, and the result says what couldn't be updated. System updates stay in Steam's settings.
 
 **Coexistence**
 - Automatic, conflict‑free default slots (ReShade `dxgi`, Frame Gen `winmm`) + a **manual slot override** per game.

@@ -786,14 +786,22 @@ function GameLabel({ game }) {
 }
 // A background job's steps, DOS style. It only shows while they run: the result box says how they ended.
 function TerminalBox({ progress }) {
+    // The last line turns all the time: some steps (checking, extracting) have nothing to measure.
+    const [turn, setTurn] = SP_REACT.useState(0);
+    SP_REACT.useEffect(() => {
+        const id = setInterval(() => setTurn((n) => (n + 1) % 4), 250);
+        return () => clearInterval(id);
+    }, []);
     const lines = (progress?.lines || []).map((line) => `C:\\> ${line}`);
-    if (progress?.total) {
-        const percent = Math.min(100, Math.floor((progress.bytes / progress.total) * 100));
+    const mb = (bytes) => ((bytes || 0) / 1048576).toFixed(0);
+    // Either bytes of a total (Proton-CachyOS) or a percentage with its own detail (Flatpak).
+    const percent = progress?.total ? Math.min(100, Math.floor((progress.bytes / progress.total) * 100)) : progress?.percent;
+    const detail = progress?.total ? `${mb(progress.bytes)}/${mb(progress.total)} MB` : progress?.detail || "";
+    if (percent != null) {
         const filled = Math.floor(percent / 10);
-        const mb = (bytes) => ((bytes || 0) / 1048576).toFixed(0);
-        lines.push(`[${"#".repeat(filled)}${".".repeat(10 - filled)}] ${percent}% ${mb(progress.bytes)}/${mb(progress.total)} MB`);
+        lines.push(`[${"#".repeat(filled)}${".".repeat(10 - filled)}] ${percent}% ${detail}`.trimEnd());
     }
-    lines.push("_");
+    lines.push("|/-\\"[turn]);
     return (window.SP_REACT.createElement(DFL.PanelSectionRow, null,
         window.SP_REACT.createElement("div", { style: { display: "flex", flexDirection: "column", justifyContent: "flex-end", boxSizing: "border-box", height: "calc(7.8em + 18px)", overflow: "hidden", padding: "8px", backgroundColor: "#000", color: "#c0c0c0", border: "1px solid #c0c0c0", fontFamily: "'Courier New', 'DejaVu Sans Mono', monospace", fontSize: "0.75em", lineHeight: "1.3", whiteSpace: "pre-wrap", wordBreak: "break-word" } }, lines.map((line, i) => (window.SP_REACT.createElement("div", { key: i, style: { flexShrink: 0 } }, line))))));
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.46
+
+### Fixed
+- **Update Discover apps** looked stuck: the terminal box only named the app being updated. It now shows a progress bar with the percentage, speed and time left for each one.
+- The terminal box has a turning cursor, also for the Proton-CachyOS download, so steps with nothing to measure (checking, extracting) don't look frozen.
+
 ## 1.1.45
 
 ### Added
